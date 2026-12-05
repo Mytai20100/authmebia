@@ -254,6 +254,115 @@ public final class ConfigFile {
         return result;
     }
 
+    /**
+     * Splits one section into the keys nested directly under it, so
+     * {@code /bia config} can drill into e.g. {@code dialog} and then
+     * {@code dialog.register} instead of forcing one huge text box.
+     *
+     * <p>Offsets are relative to {@code sectionText}, which lets
+     * {@link #reassemble} be used on the section itself. A section that holds a
+     * plain value ({@code enabled: true}) has no children and returns an empty
+     * list.</p>
+     */
+    public List<Block> childBlocks(String sectionText) {
+        String normalized = normalize(sectionText);
+        String[] lines = normalized.split("\n", -1);
+        int header = -1;
+        int headerIndent = 0;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (line.isBlank() || line.trim().startsWith("#")) continue;
+            Matcher matcher = KEY_LINE.matcher(line);
+            if (!matcher.matches()) continue;
+            header = i;
+            headerIndent = leadingSpaces(line);
+            // A key with a value on the same line is a scalar, not a section.
+            if (!matcher.group(3).trim().isEmpty()) return List.of();
+            break;
+        }
+        if (header < 0) return List.of();
+
+        // A list section (custom_screens, custom_menus, toasts, ...) has entries
+        // whose keys all sit at one indent, so splitting it by indent would cut
+        // list items apart and produce fragments that no longer parse. Such a
+        // section is edited as a whole instead.
+        for (int i = header + 1; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            if (trimmed.startsWith("-")) return List.of();
+        }
+
+        int minIndent = Integer.MAX_VALUE;
+        for (int i = header + 1; i < lines.length; i++) {
+            String line = lines[i];
+            if (line.isBlank() || line.trim().startsWith("#")) continue;
+            if (!KEY_LINE.matcher(line).matches()) continue;
+            int indent = leadingSpaces(line);
+            if (indent > headerIndent && indent < minIndent) minIndent = indent;
+        }
+        if (minIndent == Integer.MAX_VALUE) return List.of();
+
+        List<Integer> starts = new ArrayList<>();
+        List<String> keys = new ArrayList<>();
+        for (int i = header + 1; i < lines.length; i++) {
+            String line = lines[i];
+            if (line.isBlank() || line.trim().startsWith("#")) continue;
+            Matcher matcher = KEY_LINE.matcher(line);
+            if (!matcher.matches()) continue;
+            if (leadingSpaces(line) != minIndent) continue;
+            int start = i;
+            while (start > header + 1 && isAttachment(lines[start - 1])) start--;
+            starts.add(start);
+            keys.add(unquote(matcher.group(2)));
+        }
+        if (starts.isEmpty()) return List.of();
+
+        int[] lineOffsets = new int[lines.length + 1];
+        for (int i = 0; i < lines.length; i++) {
+            lineOffsets[i + 1] = lineOffsets[i] + lines[i].length() + 1;
+        }
+        List<Block> result = new ArrayList<>();
+        for (int i = 0; i < starts.size(); i++) {
+            int startLine = starts.get(i);
+            int endLine = i + 1 < starts.size() ? starts.get(i + 1) : lines.length;
+            int startOffset = Math.min(lineOffsets[startLine], normalized.length());
+            int endOffset = Math.min(lineOffsets[endLine], normalized.length());
+            if (endOffset < startOffset) endOffset = startOffset;
+            result.add(new Block(keys.get(i), normalized.substring(startOffset, endOffset),
+                    startLine + 1, startOffset, endOffset));
+        }
+        return result;
+    }
+
+    /**
+     * Writes a scalar whose YAML type is already known: {@code true}/{@code false}
+     * are written as booleans and a numeric string is written as a number, so
+     * the value reads back as the same type it was written as.
+     *
+     * <p>This matters because {@link Cfg} reads these keys with
+     * {@code getBoolean(path, default)} / {@code getInt(path, default)}, and
+     * Bukkit returns the default whenever the stored value is not of the
+     * requested type. Writing {@code 'false'} (a string) therefore made
+     * {@code dialog.menu} read back as {@code true} forever.</p>
+     *
+     * <p>Only for values the caller knows to be typed (settings toggles).
+     * Free-text values must keep going through {@link #setScalar}.</p>
+     */
+    public String setTypedScalar(String text, String path, String value) throws ConfigException {
+        String normalized = normalize(text);
+        if (path == null || path.isBlank()) {
+            throw new ConfigException(KIND_VALIDATION, "Empty config path");
+        }
+        if (value == null || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
+            throw new ConfigException(KIND_VALIDATION, "Invalid scalar value");
+        }
+        if (isNativeScalar(value)) {
+            return replaceOrInsert(normalized, path, value);
+        }
+        return replaceOrInsert(normalized, path, quoteScalar(value));
+    }
+
     public String setScalar(String text, String path, String value) throws ConfigException {
         String normalized = normalize(text);
         if (path == null || path.isBlank()) {
@@ -262,6 +371,11 @@ public final class ConfigFile {
         if (value == null || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
             throw new ConfigException(KIND_VALIDATION, "Invalid scalar value");
         }
+        return replaceOrInsert(normalized, path, quoteScalar(value));
+    }
+
+    private String replaceOrInsert(String normalized, String path, String value)
+            throws ConfigException {
         String[] lines = normalized.split("\n", -1);
         List<Integer> matches = findKeyLines(lines, path);
         if (matches.size() > 1) {
@@ -276,6 +390,18 @@ public final class ConfigFile {
     }
 
     public void writeAtomic(String text, String expectedHash) throws IOException, ConfigException {
+        writeAtomic(text, expectedHash, false);
+    }
+
+    /**
+     * @param requireSameKeys when true the write is refused if the edit changes
+     *                        the set of key paths. Used by {@link #setScalar}
+     *                        callers, where a value edit must never add, remove
+     *                        or move a key. Free-text edits (the config editor)
+     *                        pass false because they legitimately add keys.
+     */
+    public void writeAtomic(String text, String expectedHash, boolean requireSameKeys)
+            throws IOException, ConfigException {
         Validation validation = validate(text);
         if (!validation.valid()) {
             throw new ConfigException(KIND_VALIDATION, validation.reason(),
@@ -287,6 +413,10 @@ public final class ConfigFile {
                     ? Files.readString(file.toPath(), StandardCharsets.UTF_8) : "";
             if (!hash(disk).equals(expectedHash)) {
                 throw new ConfigException(KIND_CHANGED, "config.yml changed on disk");
+            }
+            if (requireSameKeys && !sameKeyPaths(disk, text)) {
+                throw new ConfigException(KIND_VALIDATION,
+                        "The edit would change which keys exist in config.yml");
             }
             Path target = file.toPath();
             Path parent = target.toAbsolutePath().getParent();
@@ -342,6 +472,88 @@ public final class ConfigFile {
     public static int estimatePayload(String text) {
         if (text == null) return 0;
         return text.getBytes(StandardCharsets.UTF_8).length + 512;
+    }
+
+    /**
+     * Wraps a scalar value in single quotes when writing it verbatim could be
+     * reinterpreted by YAML. Values starting with an indicator character
+     * ({@code | > [ { & * ! % @ `}), containing {@code ": "} or {@code " #"},
+     * or matching a non-string scalar (number, boolean, null) are quoted so a
+     * later line cannot be absorbed into a block scalar and silently move the
+     * keys below it.
+     */
+    private static String quoteScalar(String value) {
+        if (value.isEmpty()) return "''";
+        if (isPlainSafe(value)) return value;
+        return "'" + value.replace("'", "''") + "'";
+    }
+
+    /**
+     * True for values that are written verbatim because they are meant to be
+     * read back as a boolean or an integer.
+     */
+    private static boolean isNativeScalar(String value) {
+        return "true".equals(value) || "false".equals(value)
+                || value.matches("-?(0|[1-9]\\d{0,9})");
+    }
+
+    private static boolean isPlainSafe(String value) {
+        char first = value.charAt(0);
+        if ("|>[{&*!%@`#,?:".indexOf(first) >= 0) return false;
+        if (first == '-' || first == ' ') return false;
+        if (value.endsWith(" ") || value.endsWith(":")) return false;
+        if (value.contains(": ") || value.contains(" #") || value.contains("\t")) return false;
+        // Booleans, numbers and null would change type when read back.
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (lower.equals("true") || lower.equals("false") || lower.equals("yes")
+                || lower.equals("no") || lower.equals("on") || lower.equals("off")
+                || lower.equals("null") || lower.equals("~")) {
+            return false;
+        }
+        if (value.matches("[-+]?(\\d+\\.?\\d*|\\.\\d+)([eE][-+]?\\d+)?")
+                || value.matches("0x[0-9a-fA-F]+") || value.matches("0o[0-7]+")) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Compares the set of dotted key paths in two config texts. Used to detect
+     * an edit that moved or swallowed keys without making the YAML invalid.
+     *
+     * <p>Only checks that every key present before is still present: a value
+     * edit may legitimately insert a key that an older config was missing,
+     * while a swallowed key (the failure this guards against) always
+     * disappears.</p>
+     */
+    private static boolean sameKeyPaths(String before, String after) {
+        return keyPaths(after).containsAll(keyPaths(before));
+    }
+
+    private static Set<String> keyPaths(String text) {
+        Set<String> paths = new HashSet<>();
+        if (text == null) return paths;
+        YamlConfiguration yaml = new YamlConfiguration();
+        try {
+            yaml.loadFromString(text.replace("\r\n", "\n").replace('\r', '\n'));
+        } catch (Throwable t) {
+            return paths;
+        }
+        collectKeyPaths(yaml, "", paths);
+        return paths;
+    }
+
+    private static void collectKeyPaths(org.bukkit.configuration.ConfigurationSection section,
+                                        String prefix, Set<String> out) {
+        if (section == null) return;
+        for (String key : section.getKeys(false)) {
+            String full = prefix.isEmpty() ? key : prefix + "." + key;
+            out.add(full);
+            Object value = section.get(key);
+            if (value instanceof org.bukkit.configuration.ConfigurationSection child) {
+                collectKeyPaths(child, full, out);
+            }
+        }
     }
 
     private String insertScalar(String[] lines, String path, String value) throws ConfigException {

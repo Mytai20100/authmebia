@@ -10,16 +10,30 @@ import java.util.Map;
 
 public final class PrejoinClaim {
 
+    /**
+     * A claim without a live connection is also dropped once it is this old.
+     * {@link ConnectionState} can only say "assume connected" for a connection
+     * whose socket state cannot be read, so the claim needs its own deadline:
+     * otherwise a connection that stalls in the configuration phase holds the
+     * name for the whole fallback lifetime.
+     */
+    private static final long DEFAULT_TTL_MILLIS = java.util.concurrent.TimeUnit.MINUTES.toMillis(10);
+
     private final Object lock = new Object();
     private final Map<String, Entry> byName = new HashMap<>();
     private final Map<PlayerConfigurationConnection, String> nameByConnection = new HashMap<>();
 
     public Session acquire(String name, PlayerConfigurationConnection connection) {
+        return acquire(name, connection, DEFAULT_TTL_MILLIS);
+    }
+
+    public Session acquire(String name, PlayerConfigurationConnection connection, long ttlMillis) {
         if (connection == null) return null;
         String key = normalize(name);
+        long ttl = ttlMillis > 0 ? ttlMillis : DEFAULT_TTL_MILLIS;
         synchronized (lock) {
             Entry current = byName.get(key);
-            if (current != null && current.connection != connection && isLive(current.connection)) {
+            if (current != null && current.connection != connection && current.isLive()) {
                 return null;
             }
             if (current != null && current.connection != connection) {
@@ -34,7 +48,7 @@ public final class PrejoinClaim {
                 }
             }
 
-            Entry entry = new Entry(connection);
+            Entry entry = new Entry(connection, System.currentTimeMillis() + ttl);
             byName.put(key, entry);
             return entry.session;
         }
@@ -64,7 +78,7 @@ public final class PrejoinClaim {
         String key = normalize(name);
         synchronized (lock) {
             Entry entry = byName.get(key);
-            if (entry == null || isLive(entry.connection)) return;
+            if (entry == null || entry.isLive()) return;
             byName.remove(key);
             nameByConnection.remove(entry.connection, key);
         }
@@ -86,7 +100,7 @@ public final class PrejoinClaim {
         synchronized (lock) {
             List<String> dead = new ArrayList<>();
             for (Map.Entry<String, Entry> item : byName.entrySet()) {
-                if (!isLive(item.getValue().connection)) {
+                if (!item.getValue().isLive()) {
                     dead.add(item.getKey());
                 }
             }
@@ -103,17 +117,25 @@ public final class PrejoinClaim {
         return name == null ? "" : name.toLowerCase(Locale.ROOT);
     }
 
-    private static boolean isLive(PlayerConfigurationConnection connection) {
-        return connection != null && ConnectionState.isConnected(connection);
-    }
-
     private static final class Entry {
 
         private final PlayerConfigurationConnection connection;
+        private final long expiresAt;
         private final Session session = new Session();
 
-        private Entry(PlayerConfigurationConnection connection) {
+        private Entry(PlayerConfigurationConnection connection, long expiresAt) {
             this.connection = connection;
+            this.expiresAt = expiresAt;
+        }
+
+        /**
+         * A claim is live while its connection still is and it has not reached
+         * its deadline. Both conditions are needed: {@link ConnectionState}
+         * reports "connected" for a stalled connection it cannot inspect.
+         */
+        private boolean isLive() {
+            if (System.currentTimeMillis() > expiresAt) return false;
+            return connection != null && ConnectionState.isConnected(connection);
         }
     }
 
@@ -124,6 +146,7 @@ public final class PrejoinClaim {
         private volatile boolean autoLogin;
         private volatile boolean recovered;
         private volatile String email;
+        private volatile boolean emailVerified;
 
         public String registerPassword() {
             return registerPassword;
@@ -169,14 +192,24 @@ public final class PrejoinClaim {
             this.email = email;
         }
 
+        public boolean emailVerified() {
+            return emailVerified;
+        }
+
+        public void setEmailVerified(boolean emailVerified) {
+            this.emailVerified = emailVerified;
+        }
+
         private PendingState snapshot() {
-            return new PendingState(registerPassword, forceLogin, autoLogin, recovered, email);
+            return new PendingState(registerPassword, forceLogin, autoLogin, recovered, email,
+                    emailVerified);
         }
     }
 
     public record PendingState(String registerPassword, boolean forceLogin, boolean autoLogin,
-                               boolean recovered, String email) {
+                               boolean recovered, String email, boolean emailVerified) {
 
-        public static final PendingState NONE = new PendingState(null, false, false, false, null);
+        public static final PendingState NONE =
+                new PendingState(null, false, false, false, null, false);
     }
 }

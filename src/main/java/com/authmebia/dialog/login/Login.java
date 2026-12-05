@@ -39,13 +39,43 @@ public final class Login {
 
     private Login() {}
 
-    public static boolean showLoginBlocking(PlayerConfigurationConnection conn, String name, Cfg cfg, Lang lang, AuthMe authMe,
-                                             com.authmebia.listeners.ipguard.IpGuard ipGuard, String ip) {
-        return Cfg.withPlayerContextValue(name, () -> showLoginBlockingInner(conn, name, cfg, lang, authMe, ipGuard, ip));
+    /**
+     * Runs {@code AuthMeApi#checkPassword} (bcrypt/argon plus a database
+     * lookup) on the async scheduler and delivers the result on the player's
+     * own scheduler.
+     *
+     * <p>Every in-game login entry point calls this instead of comparing the
+     * password inline: the dialog action callback and the inventory click run
+     * on the server thread, so a click-spam would otherwise pin it at the
+     * hash cost per click.</p>
+     */
+    private static void checkPasswordAsync(Player player, AuthMe authMe, String name, String password,
+                                           java.util.function.Consumer<Boolean> result) {
+        AuthMeBia plugin = AuthMeBia.get();
+        if (plugin == null) {
+            result.accept(authMe.checkPassword(name, password));
+            return;
+        }
+        plugin.scheduler().runAsync(() -> {
+            boolean ok = authMe.checkPassword(name, password);
+            Util.runOnMain(player, () -> result.accept(ok));
+        });
     }
 
-    private static boolean showLoginBlockingInner(PlayerConfigurationConnection conn, String name, Cfg cfg, Lang lang, AuthMe authMe,
-                                             com.authmebia.listeners.ipguard.IpGuard ipGuard, String ip) {
+    /**
+     * @return null when the player authenticated, otherwise the component the
+     *         caller should disconnect them with
+     */
+    public static Component showLoginBlocking(PlayerConfigurationConnection conn, String name, Cfg cfg, Lang lang,
+                                              AuthMe authMe,
+                                              com.authmebia.listeners.ipguard.IpGuard ipGuard, String ip) {
+        return Cfg.withPlayerContextValue(name,
+                () -> showLoginBlockingInner(conn, name, cfg, lang, authMe, ipGuard, ip));
+    }
+
+    private static Component showLoginBlockingInner(PlayerConfigurationConnection conn, String name, Cfg cfg, Lang lang,
+                                                    AuthMe authMe,
+                                                    com.authmebia.listeners.ipguard.IpGuard ipGuard, String ip) {
         Mode mode = cfg.authMode();
         if (mode != Mode.PASSWORD) {
             return loginNumericBlocking(conn, name, cfg, lang, authMe, ipGuard, ip, mode);
@@ -53,36 +83,55 @@ public final class Login {
 
         AtomicReference<String> error = new AtomicReference<>(null);
         AtomicInteger wrongTries = new AtomicInteger(0);
+        AtomicReference<Component> kickReason = new AtomicReference<>(null);
 
         while (ConnectionState.isConnected(conn)) {
             CountDownLatch latch = new CountDownLatch(1);
             AtomicBoolean success = new AtomicBoolean(false);
             AtomicBoolean disconnect = new AtomicBoolean(false);
             AtomicBoolean kicked = new AtomicBoolean(false);
+            // One password check at a time per dialog: a second click while a
+            // bcrypt comparison is running is ignored instead of stacking
+            // another expensive check on the scheduler.
+            AtomicBoolean checking = new AtomicBoolean(false);
 
             String passLabel = error.get() != null ? cfg.loginPasswordLabel() + "  [" + error.get() + "]" : cfg.loginPasswordLabel();
 
             DialogActionCallback loginCb = (DialogResponseView r, Audience a) -> {
-                try {
-                    String pass = r.getText("password");
-                    if (pass == null || pass.isBlank()) {
-                        error.set(lang.errorPasswordEmpty());
-                        return;
-                    }
-                    if (!authMe.checkPassword(name, pass)) {
-                        error.set(lang.errorWrongPassword());
-                        ipGuard.recordFailure(ip, cfg, lang);
-
-                        if (cfg.loginAttemptsEnabled() && wrongTries.incrementAndGet() >= cfg.loginMaxTries()) {
-                            kicked.set(true);
-                        }
-                        return;
-                    }
-                    success.set(true);
-                    ipGuard.clearFailures(ip);
-                } finally {
+                String pass = r.getText("password");
+                if (pass == null || pass.isBlank()) {
+                    error.set(lang.errorPasswordEmpty());
                     latch.countDown();
+                    return;
                 }
+                if (!checking.compareAndSet(false, true)) return;
+                // Bcrypt/argon runs off the main thread: the dialog callback
+                // fires on the server thread and a click-spam would otherwise
+                // pin it at the hash cost per click.
+                authMe.runAsync(() -> {
+                    try {
+                        if (!authMe.checkPassword(name, pass)) {
+                            error.set(lang.errorWrongPassword());
+                            ipGuard.recordFailure(ip, cfg, lang);
+                            Component ban = authMe.registerWrongPassword(name, ip);
+                            if (ban != null) {
+                                kickReason.set(ban);
+                                kicked.set(true);
+                                return;
+                            }
+                            if (cfg.loginAttemptsEnabled() && wrongTries.incrementAndGet() >= cfg.loginMaxTries()) {
+                                kicked.set(true);
+                            }
+                            return;
+                        }
+                        success.set(true);
+                        ipGuard.clearFailures(ip);
+                        authMe.resetLoginFailures(ip, name);
+                    } finally {
+                        checking.set(false);
+                        latch.countDown();
+                    }
+                });
             };
 
             DialogActionCallback logoutCb = (r, a) -> {
@@ -113,49 +162,59 @@ public final class Login {
             ));
 
             await(latch);
-            if (kicked.get()) return false;
-            if (disconnect.get()) return false;
+            if (kicked.get()) {
+                Component reason = kickReason.get();
+                return reason != null ? reason : lang.disconnectLoginFailed(ip);
+            }
+            if (disconnect.get()) return lang.disconnectLoginFailed(ip);
             if (forgotPassword.get()) {
                 if (!Forgot.forgotPasswordBlocking(conn, cfg, lang, authMe, name)) {
-                    return false;
+                    return lang.disconnectLoginFailed(ip);
                 }
                 continue;
             }
             if (success.get()) {
-                if (cfg.totp2faEnabled() && authMe.hasTotpEnabled(name)) {
-                    return TwoFactor.show2FABlocking(conn, name, cfg, lang, authMe);
+                if (authMe.mustPromptTotp(name)) {
+                    return TwoFactor.show2FABlocking(conn, name, cfg, lang, authMe)
+                            ? null : lang.disconnectLoginFailed(ip);
                 }
-                return true;
+                return null;
             }
         }
-        return false;
+        return lang.disconnectLoginFailed(ip);
     }
 
-    private static boolean loginNumericBlocking(PlayerConfigurationConnection conn, String name, Cfg cfg,
-                                                Lang lang, AuthMe authMe, com.authmebia.listeners.ipguard.IpGuard ipGuard, String ip, Mode mode) {
+    private static Component loginNumericBlocking(PlayerConfigurationConnection conn, String name, Cfg cfg,
+                                                  Lang lang, AuthMe authMe,
+                                                  com.authmebia.listeners.ipguard.IpGuard ipGuard, String ip,
+                                                  Mode mode) {
         int tries = 0;
         String status = null;
         while (ConnectionState.isConnected(conn)) {
             String code = mode == Mode.PIN
                     ? AuthInput.collectPinBlocking(conn, cfg, status)
                     : AuthInput.collectSliderBlocking(conn, cfg, status);
-            if (code == null) return false;
+            if (code == null) return lang.disconnectLoginFailed(ip);
 
             if (authMe.checkPassword(name, code)) {
                 ipGuard.clearFailures(ip);
-                if (cfg.totp2faEnabled() && authMe.hasTotpEnabled(name)) {
-                    return TwoFactor.show2FABlocking(conn, name, cfg, lang, authMe);
+                authMe.resetLoginFailures(ip, name);
+                if (authMe.mustPromptTotp(name)) {
+                    return TwoFactor.show2FABlocking(conn, name, cfg, lang, authMe)
+                            ? null : lang.disconnectLoginFailed(ip);
                 }
-                return true;
+                return null;
             }
 
             status = lang.errorWrongPassword();
             ipGuard.recordFailure(ip, cfg, lang);
+            Component ban = authMe.registerWrongPassword(name, ip);
+            if (ban != null) return ban;
             if (cfg.loginAttemptsEnabled() && ++tries >= cfg.loginMaxTries()) {
-                return false;
+                return lang.disconnectLoginFailed(ip);
             }
         }
-        return false;
+        return lang.disconnectLoginFailed(ip);
     }
 
     public static void showLoginIngame(Player player, Cfg cfg, Lang lang, AuthMe authMe,
@@ -182,22 +241,30 @@ public final class Login {
         String name = player.getName();
         String ip = Util.ipOf(player);
         java.util.function.Consumer<String> onConfirm = code -> {
-            if (!authMe.checkPassword(name, code)) {
-                ipGuard.recordFailure(ip, cfg, lang);
-                if (cfg.loginAttemptsEnabled() && wrongTries.incrementAndGet() >= cfg.loginMaxTries()) {
-                    player.kick(lang.disconnectTooManyAttempts(name, ip));
+            checkPasswordAsync(player, authMe, name, code, ok -> {
+                if (!ok) {
+                    ipGuard.recordFailure(ip, cfg, lang);
+                    Component ban = authMe.registerWrongPassword(name, ip);
+                    if (ban != null) {
+                        player.kick(ban);
+                        return;
+                    }
+                    if (cfg.loginAttemptsEnabled() && wrongTries.incrementAndGet() >= cfg.loginMaxTries()) {
+                        player.kick(lang.disconnectTooManyAttempts(name, ip));
+                        return;
+                    }
+                    player.sendMessage(lang.messageWrongPassword());
+                    showLoginInventoryFallback(player, cfg, lang, authMe, ipGuard, wrongTries, lang.errorWrongPassword());
                     return;
                 }
-                player.sendMessage(lang.messageWrongPassword());
-                showLoginInventoryFallback(player, cfg, lang, authMe, ipGuard, wrongTries, lang.errorWrongPassword());
-                return;
-            }
-            ipGuard.clearFailures(ip);
-            if (cfg.totp2faEnabled() && authMe.hasTotpEnabled(name)) {
-                TwoFactor.show2FAIngame(player, cfg, lang, authMe, () -> authMe.login(player));
-            } else {
-                authMe.login(player);
-            }
+                ipGuard.clearFailures(ip);
+                authMe.resetLoginFailures(ip, name);
+                if (authMe.mustPromptTotp(name)) {
+                    TwoFactor.show2FAIngame(player, cfg, lang, authMe, () -> authMe.login(player));
+                } else {
+                    authMe.login(player);
+                }
+            });
         };
         Runnable onLogout = () -> player.kick(lang.disconnectLogout(name, ip));
         com.authmebia.dialog.shared.InventoryAuthInput.open(player, cfg, status, onConfirm, onLogout);
@@ -209,22 +276,30 @@ public final class Login {
         String name = player.getName();
         String ip = Util.ipOf(player);
         java.util.function.Consumer<String> onConfirm = code -> {
-            if (!authMe.checkPassword(name, code)) {
-                ipGuard.recordFailure(ip, cfg, lang);
-                if (cfg.loginAttemptsEnabled() && wrongTries.incrementAndGet() >= cfg.loginMaxTries()) {
-                    player.kick(lang.disconnectTooManyAttempts(name, ip));
+            checkPasswordAsync(player, authMe, name, code, ok -> {
+                if (!ok) {
+                    ipGuard.recordFailure(ip, cfg, lang);
+                    Component ban = authMe.registerWrongPassword(name, ip);
+                    if (ban != null) {
+                        player.kick(ban);
+                        return;
+                    }
+                    if (cfg.loginAttemptsEnabled() && wrongTries.incrementAndGet() >= cfg.loginMaxTries()) {
+                        player.kick(lang.disconnectTooManyAttempts(name, ip));
+                        return;
+                    }
+                    player.sendMessage(lang.messageWrongPassword());
+                    showLoginNumericIngame(player, cfg, lang, authMe, ipGuard, mode, wrongTries, lang.errorWrongPassword());
                     return;
                 }
-                player.sendMessage(lang.messageWrongPassword());
-                showLoginNumericIngame(player, cfg, lang, authMe, ipGuard, mode, wrongTries, lang.errorWrongPassword());
-                return;
-            }
-            ipGuard.clearFailures(ip);
-            if (cfg.totp2faEnabled() && authMe.hasTotpEnabled(name)) {
-                TwoFactor.show2FAIngame(player, cfg, lang, authMe, () -> authMe.login(player));
-            } else {
-                authMe.login(player);
-            }
+                ipGuard.clearFailures(ip);
+                authMe.resetLoginFailures(ip, name);
+                if (authMe.mustPromptTotp(name)) {
+                    TwoFactor.show2FAIngame(player, cfg, lang, authMe, () -> authMe.login(player));
+                } else {
+                    authMe.login(player);
+                }
+            });
         };
         Runnable onLogout = () -> player.kick(lang.disconnectLogout(name, ip));
         if (mode == Mode.PIN) {
@@ -252,23 +327,36 @@ public final class Login {
             loginButtons.add(btn(cfg, cfg.submitLoginButton(), cfg.loginSubmitSound(), (r, a) -> {
                 if (!(a instanceof Player p)) return;
                 String pass = r.getText("password");
-                if (pass == null || pass.isBlank() || !authMe.checkPassword(p.getName(), pass)) {
-                    ipGuard.recordFailure(ip, cfg, lang);
-                    if (cfg.loginAttemptsEnabled() && wrongTries.incrementAndGet() >= cfg.loginMaxTries()) {
-                        p.kick(lang.disconnectTooManyAttempts(p.getName(), ip));
-                        return;
-                    }
+                if (pass == null || pass.isBlank()) {
                     p.sendMessage(lang.messageWrongPassword());
                     showLoginIngame(p, cfg, lang, authMe, ipGuard, wrongTries);
                     return;
                 }
-                ipGuard.clearFailures(ip);
-                Dialoglib.clearEscapeGuard(p.getUniqueId());
-                if (cfg.totp2faEnabled() && authMe.hasTotpEnabled(p.getName())) {
-                    TwoFactor.show2FAIngame(p, cfg, lang, authMe, () -> authMe.login(p));
-                } else {
-                    authMe.login(p);
-                }
+                checkPasswordAsync(p, authMe, p.getName(), pass, ok -> {
+                    if (!ok) {
+                        ipGuard.recordFailure(ip, cfg, lang);
+                        Component ban = authMe.registerWrongPassword(p.getName(), ip);
+                        if (ban != null) {
+                            p.kick(ban);
+                            return;
+                        }
+                        if (cfg.loginAttemptsEnabled() && wrongTries.incrementAndGet() >= cfg.loginMaxTries()) {
+                            p.kick(lang.disconnectTooManyAttempts(p.getName(), ip));
+                            return;
+                        }
+                        p.sendMessage(lang.messageWrongPassword());
+                        showLoginIngame(p, cfg, lang, authMe, ipGuard, wrongTries);
+                        return;
+                    }
+                    ipGuard.clearFailures(ip);
+                    authMe.resetLoginFailures(ip, p.getName());
+                    Dialoglib.clearEscapeGuard(p.getUniqueId());
+                    if (authMe.mustPromptTotp(p.getName())) {
+                        TwoFactor.show2FAIngame(p, cfg, lang, authMe, () -> authMe.login(p));
+                    } else {
+                        authMe.login(p);
+                    }
+                });
             }));
             if (cfg.forgotPasswordEnabled()) {
                 loginButtons.add(btn(cfg, cfg.forgotPasswordButton(), cfg.forgotPasswordButtonSound(), (r, a) -> {

@@ -1,6 +1,7 @@
 package com.authmebia.dialog.captcha;
 
 import com.authmebia.cfg.Cfg;
+import com.authmebia.debug.DebugOnly;
 import com.authmebia.lang.Lang;
 import com.authmebia.service.ConnectionState;
 import io.papermc.paper.connection.PlayerConfigurationConnection;
@@ -16,12 +17,16 @@ import org.bukkit.entity.Player;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.authmebia.dialog.Dialoglib.*;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class Captcha {
+
+    /** Wrong entries allowed before the connection is refused. */
+    private static final int MAX_CAPTCHA_ATTEMPTS = 5;
 
     private Captcha() {}
 
@@ -35,10 +40,12 @@ public final class Captcha {
                                               com.authmebia.listeners.captcha.Captcha captcha) {
         AtomicReference<String> code = new AtomicReference<>(captcha.generate(cfg.captchaLength()));
         AtomicReference<String> error = new AtomicReference<>(null);
+        AtomicInteger wrongTries = new AtomicInteger(0);
 
         while (ConnectionState.isConnected(conn)) {
             CountDownLatch latch = new CountDownLatch(1);
             AtomicBoolean verified = new AtomicBoolean(false);
+            AtomicBoolean failed = new AtomicBoolean(false);
 
             String inputLabel = error.get() != null
                     ? cfg.captchaInputLabel() + "  [" + error.get() + "]"
@@ -50,6 +57,8 @@ public final class Captcha {
                     if (captcha.matches(typed, code.get())) {
                         verified.set(true);
                         error.set(null);
+                    } else if (wrongTries.incrementAndGet() >= MAX_CAPTCHA_ATTEMPTS) {
+                        failed.set(true);
                     } else {
                         error.set(lang.errorCaptchaIncorrect());
                         code.set(captcha.generate(cfg.captchaLength()));
@@ -72,10 +81,12 @@ public final class Captcha {
 
             await(latch);
             if (verified.get()) return true;
+            if (failed.get()) return false;
         }
         return false;
     }
 
+    @DebugOnly
     public static void showCaptchaIngame(Player player, Cfg cfg, Lang lang,
                                          com.authmebia.listeners.captcha.Captcha captcha) {
         Cfg.withPlayerContext(player.getName(), () ->
@@ -99,6 +110,7 @@ public final class Captcha {
                                 if (!(a instanceof Player p)) return;
                                 String typed = r.getText("code");
                                 if (captcha.matches(typed, code)) {
+                                    captcha.markTrusted(p.getUniqueId(), cfg.captchaTrustDurationSeconds());
                                     p.sendMessage(net.kyori.adventure.text.Component.text(
                                             "[debug] Captcha verified!", net.kyori.adventure.text.format.NamedTextColor.GREEN));
                                 } else {

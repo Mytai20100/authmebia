@@ -99,15 +99,23 @@ public final class Email {
                                         String typed = r.getText("code");
                                         if (s.code.equals(typed == null ? null : typed.trim())) {
                                             ipGuard.clearFailures(ip);
+                                            AuthMeBia.get().emailAttemptGuard().clear(uuid);
                                             EMAIL_SESSIONS.remove(uuid);
+                                            // Same bookkeeping as the pre-join flow:
+                                            // the code proved the address, but the
+                                            // account does not exist yet, so the
+                                            // verified state is applied once the
+                                            // registration has completed (see
+                                            // AuthMe#persistPendingEmail).
+                                            authMe.pendingEmailVerified.add(uuid);
                                             authMe.pendingEmail.put(uuid, s.email);
                                             authMe.runAsync(() -> authMe.registerAndLogin(p, s.password));
                                             return;
                                         }
                                         ipGuard.recordFailure(ip, cfg, lang);
-                                        if (cfg.otpAttemptsEnabled() && s.wrongTries.incrementAndGet() >= cfg.otpMaxTries()) {
+                                        if (s.wrongTries.incrementAndGet() >= AuthMeBia.get().emailAttemptGuard().maxTries()) {
                                             EMAIL_SESSIONS.remove(uuid);
-                                            p.kick(lang.disconnectTooManyAttempts(p.getName(), ip));
+                                            p.kick(AuthMeBia.get().emailAttemptGuard().registerOffense(uuid, p.getName(), ip));
                                             return;
                                         }
                                         showEmailVerifyIngame(p, cfg, lang, authMe, cfg.emailWrongCodeError());

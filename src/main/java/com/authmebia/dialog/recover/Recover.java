@@ -40,6 +40,7 @@ public final class Recover {
 
     private static String showRecoverPasswordBlocking(PlayerConfigurationConnection conn, Cfg cfg) {
         String playerName = conn.getProfile().getName();
+        com.authmebia.AuthMe authMe = com.authmebia.AuthMeBia.get().authMeListener();
         AtomicReference<String> error = new AtomicReference<>(null);
 
         while (ConnectionState.isConnected(conn)) {
@@ -61,6 +62,11 @@ public final class Recover {
                     }
                     if (!pass.equals(confirm)) {
                         error.set("mismatch");
+                        return;
+                    }
+                    String weak = authMe == null ? null : authMe.validatePasswordFor(playerName, pass);
+                    if (weak != null) {
+                        error.set(weak);
                         return;
                     }
                     error.set(null);

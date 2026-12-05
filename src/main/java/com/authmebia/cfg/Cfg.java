@@ -80,11 +80,11 @@ public class Cfg {
     }
 
     public boolean bstatsEnabled() {
-        return config.getBoolean("bstats", true);
+        return bool("bstats", true);
     }
 
     public boolean updateCheckerEnabled() {
-        return config.getBoolean("update_checker", true);
+        return bool("update_checker", true);
     }
 
     public String lookIpinfoUrl() {
@@ -101,15 +101,40 @@ public class Cfg {
     }
 
     public boolean premiumAutologinEnabled() {
-        return config.getBoolean("auto.premium_autologin", false);
+        return !fastloginEnabled() && premiumAutologinConfigured();
     }
 
     public boolean sessionAutologinEnabled() {
-        return config.getBoolean("auto.session_autologin", true);
+        return bool("auto.session_autologin", true);
     }
 
     public boolean bedrockAutologinEnabled() {
-        return config.getBoolean("auto.bedrock_autologin", false);
+        return !fastloginEnabled() && bedrockAutologinConfigured();
+    }
+
+    /** Raw config value, unaffected by FastLogin delegation. Used by /bia settings. */
+    public boolean premiumAutologinConfigured() {
+        return bool("auto.premium_autologin", false);
+    }
+
+    /** Raw config value, unaffected by FastLogin delegation. Used by /bia settings. */
+    public boolean bedrockAutologinConfigured() {
+        return bool("auto.bedrock_autologin", false);
+    }
+
+    /** Raw config value, unaffected by whether FastLogin is installed. Used by /bia settings. */
+    public boolean fastloginConfigured() {
+        return bool("auto.fastlogin", false);
+    }
+
+    /**
+     * When true, FastLogin/FastLoginPlus own the premium and Bedrock identity
+     * check and AuthMeBia only waits for AuthMe's login event. The two built-in
+     * skip flags above are ignored in that mode so nothing is verified twice.
+     */
+    public boolean fastloginEnabled() {
+        return fastloginConfigured()
+                && com.authmebia.listeners.fastlogin.FastLogin.isPresent();
     }
 
     public BedrockCfg.AutoLoginMode bedrockAutoLoginMode() {
@@ -117,11 +142,11 @@ public class Cfg {
     }
 
     public boolean dialogEnabled() {
-        return config.getBoolean("dialog.enabled", true);
+        return bool("dialog.enabled", true);
     }
 
     public boolean dialogPreSpawn() {
-        return config.getBoolean("dialog.menu", true);
+        return bool("dialog.menu", true);
     }
 
     public int dialogMinProtocolVersion() {
@@ -151,6 +176,61 @@ public class Cfg {
         return parse(replacePlayer(config.getString("dialog.login.content", ""), playerName));
     }
 
+    // Screen notice shown while a player still has to register or log in. It
+    // is a normal title + subtitle, not part of the dialog, so it also works
+    // when dialog.enabled is false and AuthMe's chat commands are used. It is
+    // cleared as soon as the flow finishes.
+
+    public boolean registerNoticeEnabled() {
+        return bool("dialog.register.notice.enabled", false);
+    }
+
+    public Component registerNoticeTitle(String playerName) {
+        return parse(replacePlayer(config.getString("dialog.register.notice.title", ""), playerName));
+    }
+
+    public Component registerNoticeSubtitle(String playerName) {
+        return parse(replacePlayer(config.getString("dialog.register.notice.subtitle", ""), playerName));
+    }
+
+    public boolean loginNoticeEnabled() {
+        return bool("dialog.login.notice.enabled", false);
+    }
+
+    public Component loginNoticeTitle(String playerName) {
+        return parse(replacePlayer(config.getString("dialog.login.notice.title", ""), playerName));
+    }
+
+    public Component loginNoticeSubtitle(String playerName) {
+        return parse(replacePlayer(config.getString("dialog.login.notice.subtitle", ""), playerName));
+    }
+
+    /**
+     * Resolves the notice for one flow. Returns null when the flow's notice is
+     * disabled or has no text; the caller then leaves the screen alone.
+     */
+    public com.authmebia.notifications.AuthNotice authNotice(boolean register, String playerName) {
+        boolean enabled = register ? registerNoticeEnabled() : loginNoticeEnabled();
+        if (!enabled) return null;
+
+        Component title = register ? registerNoticeTitle(playerName) : loginNoticeTitle(playerName);
+        Component subtitle = register ? registerNoticeSubtitle(playerName) : loginNoticeSubtitle(playerName);
+        if (title == null && subtitle == null) return null;
+
+        long fadeIn = clampTicks(config.getLong("dialog.notice.fade_in_ticks", 10L), 0L, 200L);
+        long fadeOut = clampTicks(config.getLong("dialog.notice.fade_out_ticks", 10L), 0L, 200L);
+        // stay_ticks: 0 (or below) means "keep it on screen until the flow ends".
+        long stayRaw = config.getLong("dialog.notice.stay_ticks", 0L);
+        long stay = stayRaw <= 0 ? 0L : clampTicks(stayRaw, 20L, 20L * 60L * 10L);
+        return new com.authmebia.notifications.AuthNotice(title, subtitle, fadeIn, stay, fadeOut);
+    }
+
+    private static long clampTicks(long value, long min, long max) {
+        if (value < min) return min;
+        if (value > max) return max;
+        return value;
+    }
+
 
     public Component logoutButton() {
         return parse(config.getString("dialog.logout_button", "<red>Logout</red>"));
@@ -173,7 +253,7 @@ public class Cfg {
     }
 
     public boolean registerEmailAddNonVerify() {
-        return config.getBoolean("dialog.register.email_add_nonverify", false);
+        return bool("dialog.register.email_add_nonverify", false);
     }
 
     public String loginPasswordLabel() {
@@ -181,7 +261,7 @@ public class Cfg {
     }
 
     public boolean forgotPasswordEnabled() {
-        return config.getBoolean("dialog.login.forgot_password.enabled", false);
+        return bool("dialog.login.forgot_password.enabled", false);
     }
 
     public Component forgotPasswordButton() {
@@ -223,7 +303,7 @@ public class Cfg {
     }
 
     public boolean dialogAllowClose() {
-        return config.getBoolean("dialog.allow_close", true);
+        return bool("dialog.allow_close", true);
     }
     public long dialogReopenDelayTicks() {
         long ticks = config.getLong("dialog.reopen_delay_ticks", 10);
@@ -237,7 +317,7 @@ public class Cfg {
     }
 
     public boolean bedrockDialogOverrideEnabled() {
-        return config.getBoolean("dialog.bedrock.enabled", false);
+        return bool("dialog.bedrock.enabled", false);
     }
 
     public int bedrockButtonWidth() {
@@ -302,7 +382,7 @@ public class Cfg {
     }
 
     public boolean ruleEnabled() {
-        return config.getBoolean("rule.enabled", false);
+        return bool("rule.enabled", false);
     }
 
     public Component ruleTitle(String playerName) {
@@ -336,7 +416,7 @@ public class Cfg {
     }
 
     public boolean discordEnabled() {
-        return config.getBoolean("discord.enabled", false);
+        return bool("discord.enabled", false);
     }
 
     public String discordWebhook() {
@@ -347,7 +427,7 @@ public class Cfg {
         if (!discordEnabled()) return false;
         String webhook = discordWebhook();
         if (webhook == null || webhook.isBlank()) return false;
-        return config.getBoolean(discordNotifyPath(firstJoin) + ".enabled", true);
+        return bool(discordNotifyPath(firstJoin) + ".enabled", true);
     }
 
     public String discordNotifyTitle(boolean firstJoin, String playerName) {
@@ -371,11 +451,11 @@ public class Cfg {
     }
 
     public boolean welcomeImageEnabled() {
-        return config.getBoolean("welcome_image.enabled", false);
+        return bool("welcome_image.enabled", false);
     }
 
     public boolean linksEnabled() {
-        return config.getBoolean("links.enabled", false);
+        return bool("links.enabled", false);
     }
 
     public LinkButton.Layout linksLayout() {
@@ -399,7 +479,7 @@ public class Cfg {
     }
 
     public boolean captchaEnabled() {
-        return config.getBoolean("captcha.enabled", false);
+        return bool("captcha.enabled", false);
     }
 
     public int captchaLength() {
@@ -432,7 +512,7 @@ public class Cfg {
     }
 
     public boolean emailEnabled() {
-        return config.getBoolean("email.enabled", false);
+        return bool("email.enabled", false);
     }
 
     /**
@@ -440,7 +520,7 @@ public class Cfg {
      * AuthMe's chat-based /email code flow. Requires AuthMe's SMTP settings.
      */
     public boolean emailUnregisterVerify() {
-        return config.getBoolean("email.unregister_verify", true);
+        return bool("email.unregister_verify", true);
     }
 
     public int emailCodeLength() {
@@ -468,7 +548,7 @@ public class Cfg {
     public Component emailVerifyContent(String email, int cooldownRemaining) {
         String raw = config.getString("email.verify_content",
                 "<gray>A code was sent to {email}.\nResend available in {cooldown}s.</gray>");
-        String safeEmail = email == null ? "" : email.replace("<", "\\<").replace(">", "\\>");
+        String safeEmail = email == null ? "" : MM.escapeTags(email);
         raw = raw.replace("{email}", safeEmail)
                  .replace("{cooldown}", Integer.toString(Math.max(0, cooldownRemaining)));
         return parse(raw);
@@ -490,6 +570,48 @@ public class Cfg {
         return config.getString("email.code_label", "Code");
     }
 
+    // Wrong email/OTP code handling. The per-session attempt limit still uses
+    // attempts.otp.max_tries; these keys control what happens after a session
+    // has run out of tries.
+
+    public int emailMaxTries() {
+        int tries = config.getInt(migrated("attempts.email.max_tries", "email_attempts.max_tries"), 5);
+        if (tries < 1) return 1;
+        if (tries > 20) return 20;
+        return tries;
+    }
+
+    /**
+     * Number of exhausted code sessions (each of which kicks the player) that
+     * are forgiven before the offending IP is temporarily banned. 0 disables
+     * the ban escalation entirely.
+     */
+    public int emailBanAfterOffenses() {
+        int offenses = config.getInt(
+                migrated("attempts.email.ban_after_offenses", "email_attempts.ban_after_offenses"), 3);
+        if (offenses < 0) return 0;
+        if (offenses > 50) return 50;
+        return offenses;
+    }
+
+    public long emailBanDurationSeconds(int level) {
+        List<Integer> durations = config.getIntegerList(
+                migrated("attempts.email.ban_durations_seconds", "email_attempts.ban_durations_seconds"));
+        if (durations.isEmpty()) return 1800;
+        int index = Math.min(Math.max(level, 1) - 1, durations.size() - 1);
+        return Math.max(0, durations.get(index));
+    }
+
+    /**
+     * How long an offense is remembered before it is forgiven, in minutes.
+     */
+    public int emailOffenseResetMinutes() {
+        int minutes = config.getInt(
+                migrated("attempts.email.offense_reset_minutes", "email_attempts.offense_reset_minutes"), 60);
+        if (minutes < 1) return 1;
+        if (minutes > 10080) return 10080;
+        return minutes;
+    }
     public Component emailVerifyButton() {
         return parse(config.getString("email.verify_button", "<green>Verify</green>"));
     }
@@ -522,25 +644,25 @@ public class Cfg {
     }
 
     public boolean loginAttemptsEnabled() {
-        return config.getBoolean("login_attempts.enabled", true);
+        return bool(migrated("attempts.login.enabled", "login_attempts.enabled"), true);
     }
 
     public int loginMaxTries() {
-        int tries = config.getInt("login_attempts.max_tries", 5);
+        int tries = config.getInt(migrated("attempts.login.max_tries", "login_attempts.max_tries"), 5);
         return Math.max(1, tries);
     }
 
     public boolean otpAttemptsEnabled() {
-        return config.getBoolean("otp_attempts.enabled", true);
+        return bool(migrated("attempts.otp.enabled", "otp_attempts.enabled"), true);
     }
 
     public int otpMaxTries() {
-        int tries = config.getInt("otp_attempts.max_tries", 5);
+        int tries = config.getInt(migrated("attempts.otp.max_tries", "otp_attempts.max_tries"), 5);
         return Math.max(1, tries);
     }
 
     public boolean loginTimeoutEnabled() {
-        return config.getBoolean("login_timeout.enabled", true);
+        return bool("login_timeout.enabled", true);
     }
 
     public int loginTimeoutSeconds() {
@@ -554,6 +676,17 @@ public class Cfg {
     public Component loginTimeoutKickMessage() {
         return parse(config.getString("login_timeout.kick_message",
                 "<red>Authentication timed out. Please reconnect.</red>"));
+    }
+
+    /**
+     * How long a /bia recover flag stays armed, in minutes. 0 disables the
+     * expiry (not recommended: the flag then never lapses).
+     */
+    public int recoverFlagTtlMinutes() {
+        int minutes = config.getInt("recover.flag_ttl_minutes", 15);
+        if (minutes < 0) return 0;
+        if (minutes > 10080) return 10080;
+        return minutes;
     }
 
     public Component recoverTitle() {
@@ -588,7 +721,7 @@ public class Cfg {
     }
 
     public boolean premiumResetEnabled() {
-        return config.getBoolean("premium.enabled", true);
+        return bool("premium.enabled", true);
     }
 
     public Component premiumResetTitle() {
@@ -627,7 +760,7 @@ public class Cfg {
     }
 
     public boolean ipBanEnabled() {
-        return config.getBoolean("ip_ban.enabled", false);
+        return bool("ip_ban.enabled", false);
     }
 
     public int ipBanThreshold() {
@@ -697,7 +830,7 @@ public class Cfg {
     // 2FA
 
     public boolean totp2faEnabled() {
-        return config.getBoolean("totp_2fa.enabled", false);
+        return bool("totp_2fa.enabled", false);
     }
 
     public Component totp2faTitle() {
@@ -756,6 +889,21 @@ public class Cfg {
         seconds = Math.max(0.1, Math.min(60.0, seconds));
         long delayTicks = Math.max(1L, Math.round(seconds * 20.0));
         return new com.authmebia.notifications.CustomTitle(name, title, subtitle, actionbar, delayTicks);
+    }
+
+    // Custom menus (pause screen / quick actions dialogs, registered at startup)
+
+    /**
+     * Number of {@code custom_menus} entries that are enabled. The dialogs
+     * themselves are registered during the bootstrap phase (see
+     * {@code CustomMenuRegistrar}); this is only used for startup diagnostics.
+     */
+    public int enabledCustomMenus() {
+        int count = 0;
+        for (Map<?, ?> map : config.getMapList("custom_menus")) {
+            if (readBoolean(map, "enabled", true)) count++;
+        }
+        return count;
     }
 
     // Custom screens
@@ -877,19 +1025,50 @@ public class Cfg {
     // Third-party item plugin
 
     public boolean itemsAdderIntegrationEnabled() {
-        return config.getBoolean("integrations.itemsadder.enabled", false);
+        return bool("integrations.itemsadder.enabled", false);
     }
     public boolean nexoMcIntegrationEnabled() {
-        return config.getBoolean("integrations.nexomc.enabled", false);
+        return bool("integrations.nexomc.enabled", false);
     }
 
     public boolean oraxenIntegrationEnabled() {
-        return config.getBoolean("integrations.oraxen.enabled", false);
+        return bool("integrations.oraxen.enabled", false);
     }
 
     public boolean copyDefaultsIfMissing(String name) {
         return new java.io.File(plugin.getDataFolder(), name).exists();
     }
+    /**
+     * Reads a boolean that also tolerates the string form.
+     *
+     * <p>Bukkit's {@code getBoolean(path, def)} returns {@code def} whenever the
+     * stored value is not a real {@link Boolean}, so a value written as
+     * {@code 'false'} (a quoted string) silently read back as the default --
+     * which for {@code dialog.menu} means "pre-spawn" no matter what the file
+     * said. Older releases of this plugin wrote settings that way, so existing
+     * configs still contain quoted booleans.</p>
+     */
+    boolean bool(String path, boolean def) {
+        Object raw = config.get(path);
+        if (raw instanceof Boolean value) return value;
+        if (raw instanceof String text) {
+            String trimmed = text.trim();
+            if (trimmed.equalsIgnoreCase("true")) return true;
+            if (trimmed.equalsIgnoreCase("false")) return false;
+        }
+        return def;
+    }
+
+    /**
+     * Resolves a key that moved in a config migration. An existing config.yml is
+     * never rewritten, so the old location is still the only one that holds the
+     * value a server has been running with; reading the new path alone would
+     * silently reset it to the default.
+     */
+    private String migrated(String path, String legacy) {
+        return config.contains(path) || !config.contains(legacy) ? path : legacy;
+    }
+
     private Component parse(String input) {
         if (input == null || input.isBlank()) return null;
         String withPapi = applyPlaceholderApiFromContext(input);
@@ -900,14 +1079,46 @@ public class Cfg {
         // line's style bleed into later lines.
         return MM.deserialize(normalized, iconsTagResolver);
     }
+
+    /**
+     * Resolves each {@code %placeholder%} token on its own and escapes the
+     * result before it reaches MiniMessage.
+     *
+     * <p>Placeholder output is attacker-influenced (nicknames, chat prefixes),
+     * so deserializing it as tags would let a player inject click/hover
+     * actions into the auth dialog. Resolving token by token keeps the
+     * admin's own MiniMessage intact while treating every substitution as
+     * plain text. Legacy {@code &} codes are unaffected because
+     * {@link MiniMessage#escapeTags(String)} only escapes {@code <}, {@code >}
+     * and {@code \}.</p>
+     */
     private String applyPlaceholderApiFromContext(String input) {
         String playerName = PLAYER_CONTEXT.get();
         if (playerName == null || playerName.isBlank()) return input;
+        if (input.indexOf('%') < 0) return input;
+        if (!com.authmebia.listeners.placeholderapi.PlaceholderApi.isAvailable()) return input;
+        org.bukkit.OfflinePlayer offlinePlayer;
         try {
-            org.bukkit.OfflinePlayer offlinePlayer = org.bukkit.Bukkit.getOfflinePlayer(playerName);
-            return com.authmebia.listeners.placeholderapi.PlaceholderApi.apply(offlinePlayer, input);
+            offlinePlayer = org.bukkit.Bukkit.getOfflinePlayer(playerName);
         } catch (Exception e) {
             return input;
         }
+        if (offlinePlayer == null) return input;
+
+        java.util.regex.Matcher matcher = PLACEHOLDER_TOKEN.matcher(input);
+        StringBuilder out = new StringBuilder(input.length());
+        while (matcher.find()) {
+            String token = matcher.group();
+            String resolved = com.authmebia.listeners.placeholderapi.PlaceholderApi.apply(offlinePlayer, token);
+            String replacement = resolved == null || resolved.equals(token)
+                    ? token
+                    : MM.escapeTags(resolved);
+            matcher.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(replacement));
+        }
+        matcher.appendTail(out);
+        return out.toString();
     }
+
+    private static final java.util.regex.Pattern PLACEHOLDER_TOKEN =
+            java.util.regex.Pattern.compile("%[^%\\s]+%");
 }

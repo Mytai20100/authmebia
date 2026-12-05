@@ -14,7 +14,15 @@ import java.util.concurrent.TimeUnit;
 @SuppressWarnings("UnstableApiUsage")
 public final class ConnectionState {
 
-    private static final long FALLBACK_MAX_LIFETIME_MS = TimeUnit.HOURS.toMillis(2);
+    /**
+     * Upper bound on how long a connection is assumed to be alive when the
+     * socket state cannot be read at all (a Paper update renamed one of the
+     * reflected members). Kept short: every blocking flow re-shows its dialog
+     * while {@link #isConnected} is true, so a long fallback would turn each
+     * abandoned connection into a loop of dialogs. A login that has not
+     * progressed in a minute is dead.
+     */
+    private static final long FALLBACK_MAX_LIFETIME_MS = TimeUnit.SECONDS.toMillis(60);
     private static final Method NATIVE_IS_CONNECTED = findNativeMethod();
     private static final Map<MemberKey, Optional<Field>> FIELDS = new ConcurrentHashMap<>();
     private static final Map<MemberKey, Optional<Method>> METHODS = new ConcurrentHashMap<>();

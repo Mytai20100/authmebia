@@ -160,7 +160,7 @@ public final class Forgot {
                     }
                     error.set(cfg.emailWrongCodeError());
                     ipGuard.recordFailure(ip, cfg, lang);
-                    if (cfg.otpAttemptsEnabled() && wrongTries.incrementAndGet() >= cfg.otpMaxTries()) {
+                    if (wrongTries.incrementAndGet() >= AuthMeBia.get().emailAttemptGuard().maxTries()) {
                         kicked.set(true);
                     }
                 } finally {
@@ -181,9 +181,16 @@ public final class Forgot {
             ));
 
             await(latch);
-            if (kicked.get()) return false;
+            if (kicked.get()) {
+                java.util.UUID uuid = conn.getProfile().getId();
+                conn.disconnect(AuthMeBia.get().emailAttemptGuard().registerOffense(uuid, name, ip));
+                return false;
+            }
             if (logout.get()) return false;
-            if (verified.get()) return true;
+            if (verified.get()) {
+                AuthMeBia.get().emailAttemptGuard().clear(conn.getProfile().getId());
+                return true;
+            }
             if (resend.get()) {
                 int rem = (int) Math.max(0, cfg.emailResendCooldown() - (System.currentTimeMillis() - lastSent[0]) / 1000);
                 if (rem <= 0) {
@@ -325,14 +332,15 @@ public final class Forgot {
                                         String typed = r.getText("code");
                                         if (s.code.equals(typed == null ? null : typed.trim())) {
                                             otpGuard.clearFailures(ip);
+                                            AuthMeBia.get().emailAttemptGuard().clear(uuid);
                                             FORGOT_PASSWORD_SESSIONS.remove(uuid);
                                             Recover.showRecoverIngame(p, cfg, authMe, () -> com.authmebia.dialog.login.Login.showLoginIngame(p, cfg, lang, authMe, ipGuard, wrongTries));
                                             return;
                                         }
                                         otpGuard.recordFailure(ip, cfg, lang);
-                                        if (cfg.otpAttemptsEnabled() && s.wrongTries.incrementAndGet() >= cfg.otpMaxTries()) {
+                                        if (s.wrongTries.incrementAndGet() >= AuthMeBia.get().emailAttemptGuard().maxTries()) {
                                             FORGOT_PASSWORD_SESSIONS.remove(uuid);
-                                            p.kick(lang.disconnectTooManyAttempts(p.getName(), ip));
+                                            p.kick(AuthMeBia.get().emailAttemptGuard().registerOffense(uuid, p.getName(), ip));
                                             return;
                                         }
                                         showForgotPasswordVerifyIngame(p, cfg, lang, authMe, ipGuard, wrongTries, cfg.emailWrongCodeError());

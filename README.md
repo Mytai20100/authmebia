@@ -108,10 +108,11 @@ An addon for AuthMe Reloaded that replaces dialog-based login and register promp
 - It provide a new experience login / register better than command
 
 ## But authme reload (itself already have dialog for login / register).
-- I think future authme reload will have full feature of bia :D so project can die or not :P
+- I think future authme reload will have full feature of bia :D so project can die or NOT :P
 
 ## Security
 - If u worry abt security of authmebia , u can don't use auto login of bia .
+- Or hand premium/Bedrock verification to a dedicated plugin: `auto.fastlogin: true` makes FastLogin / FastLoginPlus do it instead of AuthMeBia (see Features).
 
 ---
 
@@ -126,6 +127,7 @@ An addon for AuthMe Reloaded that replaces dialog-based login and register promp
 
 **Optional, only needed for specific features:**
 - Floodgate/geyser — required for `auto.bedrock_autologin` and the Bedrock dialog (`dialog.bedrock`)
+- FastLogin or FastLoginPlus — only needed if `auto.fastlogin` is enabled, which hands premium/Bedrock verification over to one of them
 - ItemsAdder / NexoMC / Oraxen — only needed if the corresponding `integrations.*` entry is enabled
 - PlaceholderAPI — only needed if you want `%placeholder%` expansions inside config.yml/lang text; without it, `{player}` substitution and MiniMessage formatting still work normally
 
@@ -145,17 +147,20 @@ An addon for AuthMe Reloaded that replaces dialog-based login and register promp
 - **Premium auto-login** (`auto.premium_autologin`, off by default) + **Premium password-set** (`premium.enabled`, on by default): Goes a step further than the premium bypass above. Bia does not perform its own premium authentication or independently verify accounts with Mojang. Instead, it uses the premium authentication API provided by AuthMe Reload since version 6.0.0. Bia detects UUID v4 to determine when this API should be used, then handles the account setup process automatically: it calls `forceRegister` with a randomly generated password if the player is not registered yet, followed by `forceLogin`. Bia then uses AuthMe Reload's API to set the account's password and mark it as a premium account. No login or registration dialog is displayed during this process. Afterward, a one-time mandatory password-set dialog is displayed, requiring the player to set their own AuthMe password — **only on first registration** (`!registered`); returning players no longer see it on every login. Set `premium.enabled: false` to disable the prompt entirely and keep the internal placeholder. Once completed, all subsequent premium authentication is handled by AuthMe Reload itself, without Bia displaying any further login dialogs. Manageable via `/bia settings` (Auto-login → Premium password-set) and `/bia config` (premium section).
 - **Bedrock auto-login** (`auto.bedrock_autologin`, off by default): the same automatic login, but for Bedrock players connecting through Geyser/Floodgate. `auto.bedrock_mode` controls how much this trusts: `link` (default, safe) only applies if Floodgate reports the player's account as linked to a verified Java premium account; `geyser` (opt-in, unsafe unless Geyser's own online auth-type is enabled.But it unsafe when u config in geyser auth-type: offline ) trusts any Bedrock/Geyser connection with no linked-account check at all
 - **Bedrock dialog support**: Bedrock players see the same register/login/recover/rule/captcha/custom_screen dialogs as Java players, reusing all the same logic. `dialog.bedrock` lets you optionally override button width, input width, and the auth input mode (password/PIN/slider) just for Bedrock clients, since some Bedrock devices have a smaller usable dialog area
-- **Session auto-login** (`auto.session_autologin`, on by default): skips the dialog for a returning player that AuthMe's own session feature (`settings.sessions.enabled`/`timeout` in AuthMe's own config.yml) would already authenticate by matching IP and timeout. This reproduces AuthMe's own session comparison rather than asking AuthMe whether it already decided, since AuthMe does not evaluate its session feature until later in the join than this plugin's dialog decision is made. Has no effect at all unless AuthMe's own session feature is also enabled . If **session of bia detected fail** , it is feature :D . U don't worry security , bia only skip own dialog. Authme alway behind it
+- **Session auto-login** (`auto.session_autologin`, on by default): skips the dialog for a returning player that AuthMe's own session feature (`settings.sessions.enabled`/`timeout` in AuthMe's own config.yml) would already authenticate. The check is delegated to AuthMe's own `SessionService#hasValidSession(name, ip)` — the same side-effect-free call AuthMe's pre-join dialog flow uses to decide whether to skip its own dialog — so it matches AuthMe's skip exactly (IP-change and timeout branches included) and works the same on localhost, LAN and behind a proxy. If that call cannot be reached, AuthMeBia falls back to its own last-login comparison, and that fallback refuses loopback/private addresses because behind a proxy every player shares one and an IP match would let anyone reuse another player's session. Has no effect at all unless AuthMe's own session feature is also enabled. AuthMeBia only ever skips its own dialog; AuthMe still makes the real authentication decision.
+- **FastLogin delegation** (`auto.fastlogin`, off by default): lets [FastLogin](https://github.com/games647/FastLogin) or its fork [FastLoginPlus](https://github.com/Hayston1001/FastLoginPlus) verify premium and Bedrock players instead of AuthMeBia's own `auto.premium_autologin` / `auto.bedrock_autologin`. While it is on, those two flags and `auto.bedrock_mode` are ignored, so nothing is verified twice. AuthMeBia then shows no pre-join dialog at all, because FastLogin can only call AuthMe's `forceLogin` after the player has joined; after join it waits about two seconds for AuthMe to report a login and only falls back to the normal post-join dialog if none arrives (cracked player, or AuthMe refusing the login). AuthMeBia never calls into either plugin — it only checks that one is enabled and lets AuthMe's own login event drive the decision, so no API dependency or shading is involved. With the flag on and neither plugin installed, the flag does nothing and a warning is logged at startup.
 - **Registration per-IP limit** — respects AuthMe `settings.restrictions.maxRegPerIp`. AuthMe's own `/register` checks the limit, but `forceRegister`/`registerPlayer` (used by the dialog) skip it. AuthMeBia mirrors the check by reading `settings.restrictions.maxRegPerIp` (default `1` in AuthMe) and querying `DataSource.getAllAuthsByIp(ip)` before creating an account; loopback IPs and players with `authme.allowmultipleaccounts` are exempt, exactly as in `AsyncRegister.isPlayerIpAllowedToRegister`. If the limit is exceeded, the player is disconnected with the same message AuthMe would show (`error.max_registration`). This applies to password/PIN/slider registration in both pre-join (blocking) and post-join (in-game) dialog modes, and to email-verified registration that eventually calls `registerAndLogin`.
-- TOTP / 2FA dialog for players who have an authenticator app set up in AuthMe
+- TOTP / 2FA dialog for players who have an authenticator app set up in AuthMe. The check is always enforced when AuthMe has a TOTP key on the account; `totp_2fa.enabled` only styles the dialog, it cannot switch the check off
 - Captcha dialog synced with AuthMe's captcha setting.But so bad if bot use old procotol bia cannot show captcha :D . ( Fun feature)
-- Email verification dialog on registration (reuses AuthMe's SMTP config)
+- Email verification dialog on registration (reuses AuthMe's SMTP config). Once the code is accepted the address is stored on the account and the player is marked verified for this session with AuthMe's own `VerificationCodeManager`, so `/unreg`, `/changepassword` and `/email` do not ask for a second code. The address is persisted once for every path, including registration that finishes through `forceLogin` because AuthMe's `LoginEvent` did not arrive in time
 - **Email without verification** (`dialog.register.email_add_nonverify`): asks for an email during registration and stores it on the AuthMe account as already verified, without sending a code or showing the verification dialog. Works even when `email.enabled` is false
 - **"Forgot Password?"**: a button on the login dialog lets players reset their own password without an admin. It looks up the email already on authme (set during email-verified registration or with `email_add_nonverify`), sends a reset code to it through AuthMe's SMTP config, and |  once the code is verified — shows the same reset dialog used for admin-forced recovery. Accounts with no email on file are told to contact an admin instead
-- **Unregister verification dialog** (`email.unregister_verify`, on by default): when a player with an email on file runs `/unreg` or `/unregister`, AuthMeBia sends the code and shows the same kind of verify dialog used by forgot password instead of AuthMe's chat-based `/email code` flow. After the code is verified the original command is replayed, so AuthMe still performs its own password check before deleting the account. Requires AuthMe's SMTP settings and does not depend on `email.enabled`
-- Admin-forced password recovery: use `/bia recover <player>` to flag an account; the player is shown a reset dialog on their next login or immediately if they are already online. The reset dialog now follows `auth_mode.mode` (password/PIN/slider), matching the register and login dialogs instead of always showing a text field
+- **Unregister verification dialog** (`email.unregister_verify`, on by default): when a player with an email on file runs `/unreg` or `/unregister`, AuthMeBia checks the password itself and then sends the code and shows the same kind of verify dialog used by forgot password instead of AuthMe's chat-based `/email code` flow. A wrong password is reported immediately and no code is mailed, unlike AuthMe's own `/unreg`, which mails the code before it reaches its password check. After the code is verified the account is removed with `forceUnregister`; the original command is never replayed, so the password does not travel the command pipeline. Requires AuthMe's SMTP settings and does not depend on `email.enabled`
+- Admin-forced password recovery: use `/bia recover <player>` to flag an account; the player is shown a reset dialog on their next login or immediately if they are already online. The reset dialog now follows `auth_mode.mode` (password/PIN/slider), matching the register and login dialogs instead of always showing a text field. A flag expires after `recover.flag_ttl_minutes` (default 15; `0` disables), and flags written by an older version without a timestamp count as expired
 - Server rules agreement checkbox shown to new players before their account is created
-- Login attempt limit with kick after too many wrong passwords
+- Login attempt limit (`attempts.login`) with kick after too many wrong passwords
+- OTP / 2FA attempt limit (`attempts.otp`) with kick after too many wrong 2FA, forgot-password or registration codes
+- Email code escalation (`attempts.email`): each exhausted code dialog kicks the player and counts as one offense; after `ban_after_offenses` the offending IP is temporarily banned instead, with escalating durations. Offenses persist across restarts and are forgiven after `offense_reset_minutes`
 - Login timeout with optional kick or re-show of the dialog
 - IP ban with escalating ban durations after repeated failed logins across sessions.Only dialogs of bia
 
@@ -171,11 +176,12 @@ An addon for AuthMe Reloaded that replaces dialog-based login and register promp
 **Admin tools**
 - Bypass list: players added with `/bia add` skip all dialogs of bia and fall back to AuthMe's own commands
 - Custom screens: define any number of dialog windows in config.yml and push them to any online player with `/bia screen <id> [player]`, or auto-show them on join with `trigger: postjoin`/`trigger: prejoin` instead of only on command. Screens with the same trigger run sequentially in config order: prejoin screens block until each server-side button click (with a 30-second safety timeout if the client never responds), and postjoin screens queue one after another instead of replacing each other; `open_url`/`copy` and ESC do not advance the queue. Screens can include an optional agreement checkbox (`checkbox_label`/`checkbox_action`) that permanently suppresses the screen for a player once ticked and dismissed; reset it with `/bia screen reset <player> [id]`
+- **Custom menus** (`custom_menus`): register your own dialogs into the vanilla pause screen and/or the Quick Actions menu. Each entry has a `target` (`pause` default, `quick_actions`, or `both`), a title (`external_title` is the label shown in the pause button/options list before opening), body text and the usual buttons (`close`, `open_url`, `copy`, `command` — `console` is not available here). They are registered at server startup, so a restart is required after editing (no `/bia reload`), and no placeholders or `<icons:name>` are available inside them. Requires Paper 1.21.7+; on older servers the entries are skipped with one startup warning. When several `pause` entries exist, the pause button opens the vanilla "Custom Options" picker instead of a single menu
 - Debug commands: preview individual dialogs in-game without going through the full login flow
 - `/bia look <ip|player>` shows IPinfo data for an address or UUID/type information for a player name; the free IPinfo JSON endpoint works without configuration
-- `/bia settings` edits common options in category sub-dialogs; saving reloads config and lang immediately
-- `/bia config` edits config.yml in a dialog, falling back to a section picker for large files; saving reloads config and lang immediately
-- Startup check that warns in the console if AuthMe's own built-in dialog (`settings.registration.dialog.preJoin/postJoin.enable`) is also enabled, to prevent two dialogs from appearing at once
+- `/bia settings` edits common options in category sub-dialogs; saving reloads config and lang immediately. Auto-login has the session, premium, Bedrock and FastLogin toggles; Security also has quick toggles for email collection without verification (`dialog.register.email_add_nonverify`), the `/unreg` email-code dialog, the `attempts.login` / `attempts.otp` limits and the temporary IP ban; Appearance has the register/login reminder titles (`dialog.register.notice.enabled` / `dialog.login.notice.enabled`)
+- `/bia config` edits config.yml in a dialog. Large files open a paged section picker (`<- Prev` / `Next ->`), and sections such as `dialog` open their own list of keys so `dialog.register.*` and `dialog.login.*` can be edited directly instead of typing the whole block by hand
+- Startup checks that warn in the console when AuthMe's own built-in dialog (`settings.registration.dialog.preJoin/postJoin.enable`) is also enabled (two dialogs at once), when `auto.fastlogin` is on but neither FastLogin nor FastLoginPlus is installed, when `custom_menus` is configured on a server without a dialog registry, and when a configured PIN/slider length is below AuthMe's `minPasswordLength`
 
 **Extras**
 - **Custom inline icons** (`custom_icons` + `<icons:name>`): define named icons (atlas sprites, player heads, or full item icons) once in config.yml, then drop `<icons:name>` anywhere inside any dialog title, content, or button label to show it inline. Item-type icons can also be shown above a custom screen's content via that screen's `icon:` field
@@ -192,9 +198,9 @@ An addon for AuthMe Reloaded that replaces dialog-based login and register promp
 |---|---|-------------------------------------------------------------------------------------------------------------|
 | `/bia reload` | OP | Reload config and lang                                                                                      |
 | `/bia info` | - | Show plugin version and status                                                                              |
-| `/bia add <player>` | `authmebia.bypass` | Add player to bypass dialog list                                                                            |
-| `/bia rm <player>` | `authmebia.bypass` | Remove player from bypass dialog list                                                                       |
-| `/bia recover <player>` | `bia.admin.recover` | Force password reset on next login                                                                          |
+| `/bia add <player>` | OP or `authmebia.bypass` | Add player to bypass dialog list                                                                            |
+| `/bia rm <player>` | OP or `authmebia.bypass` | Remove player from bypass dialog list                                                                       |
+| `/bia recover <player>` | OP or `bia.admin.recover` | Force password reset on next login                                                                          |
 | `/bia screen <id> [player]` | OP | Show a custom screen to a player                                                                            |
 | `/bia screen reset <player> [id]` | OP | Reset a player's "closed forever" checkbox for a custom screen (omit `id` to reset all screens)             |
 | `/bia debug <feature> <value>` | OP | Test features in-game (`true`/`false`/`show`, or `register_first`/`register` for `discord`)                                   |
@@ -205,6 +211,8 @@ An addon for AuthMe Reloaded that replaces dialog-based login and register promp
 | `/bia config` | `authmebia.config` | Edit config.yml in a dialog                                                                                 |
 
 Players with `authmebia.update` receive an in-game message when a newer release is found after the startup check or when they join.
+
+`/bia config` refuses to edit `custom_screens` and `custom_menus` unless the sender also has `authmebia.config.commands`, since those entries can run commands. Granting it is equivalent to console access.
 
 Debug features: `captcha`, `email`, `register`, `login`, `recover`, `rule`, `discord`.
 Use `show` with `captcha` or `email` to preview those dialogs directly without going through the login flow.
@@ -224,6 +232,10 @@ AuthMeBia hooks into AuthMe Reloaded through reflection rather than a compile-ti
 | `fr.xephi.authme.data.auth.PlayerCache` | isAuthenticated(name) — used for in-memory authentication checks |
 | `fr.xephi.authme.data.VerificationCodeManager` | Mirror AuthMe's `/unreg` check (`isVerificationRequired`) and mark the session verified after the dialog code is correct (`verify`) |
 | `fr.xephi.authme.datasource.DataSource` | Fetch PlayerAuth records (getAuth), check `auto.session_autologin` state (hasSession), persist email changes (updateEmail), and enforce `settings.restrictions.maxRegPerIp` (getAllAuthsByIp) |
+| `fr.xephi.authme.service.SessionService` | `hasValidSession(name, ip)` — the exact check AuthMe's own pre-join flow uses for `auto.session_autologin` |
+| `fr.xephi.authme.data.TempbanManager` | Mirror AuthMe's `Security.tempban.*` for wrong-password tempbans |
+| `fr.xephi.authme.data.captcha.LoginCaptchaManager` | Read AuthMe's login captcha state so the dialog can warn when it is bypassed |
+| `fr.xephi.authme.service.ValidationService` | Apply AuthMe's password rules to dialog registrations and password changes (`ValidationResult` + `Messages` for the error text) |
 | `fr.xephi.authme.mail.EmailService` | Check SMTP availability, send verification codes |
 | `fr.xephi.authme.security.totp.TotpAuthenticator` | Verify TOTP codes for 2FA dialog (`checkCode(PlayerAuth, String)`) |
 | `fr.xephi.authme.events.LoginEvent` | Detect successful login to complete async futures |
@@ -309,8 +321,8 @@ look:
   ipinfo_token: ""
 
 # Automatic authentication skip for already-verified identities.
-# Both flags default to false. With both false, behavior is identical to not
-# having this section at all.
+# premium_autologin, bedrock_autologin and fastlogin default to false;
+# session_autologin defaults to true.
 auto:
   premium_autologin: false
   bedrock_autologin: false
@@ -321,6 +333,9 @@ auto:
   # session feature. No effect unless AuthMe's settings.sessions.enabled
   # is also true. Default: true.
   session_autologin: true
+  # Delegate premium/Bedrock verification to FastLogin or FastLoginPlus.
+  # When true, premium_autologin and bedrock_autologin above are ignored.
+  fastlogin: false
 
 dialog:
   enabled: true
@@ -336,6 +351,13 @@ dialog:
   register:
     title: "<icons:trial_key> <#4287f5>Create Account</#4287f5>"
     content: "<gray>Welcome, {player}! Please create a password to register.</gray>"
+    # On-screen title/subtitle while the player still has to register. Not part
+    # of the dialog, so it also shows when dialog.enabled is false. Timing keys
+    # live under dialog.notice below.
+    notice:
+      enabled: false
+      title: "<#4287f5>Create an account to play</#4287f5>"
+      subtitle: "<gray>Use the register screen to continue.</gray>"
     password_label: "Password"
     confirm_password_label: "Confirm Password"
     # Ask for an email during registration and store it as already verified.
@@ -349,6 +371,12 @@ dialog:
   login:
     title: "<icons:trial_key> <gold>Login</gold>"
     content: "<gold>Welcome back, {player}!</gold>"
+    # On-screen title/subtitle while the player still has to log in. Same rules
+    # as dialog.register.notice above.
+    notice:
+      enabled: false
+      title: "<gold>Please log in</gold>"
+      subtitle: "<gray>Use the login screen to continue.</gray>"
     password_label: "Password"
     submit_sound: ""
     # Post-join title sequence and the events allowed to play it.
@@ -378,6 +406,13 @@ dialog:
   # Only used when allow_close is false; delay in ticks before re-checking
   # and re-showing an in-game dialog the player closed without a click.
   reopen_delay_ticks: 10
+
+  # Timing shared by dialog.register.notice and dialog.login.notice.
+  # stay_ticks: 0 keeps the notice on screen until login/register/logout.
+  notice:
+    fade_in_ticks: 10
+    stay_ticks: 0
+    fade_out_ticks: 10
 
   # Optional overrides applied only to Bedrock (Geyser/Floodgate) players.
   # Leave enabled: false to keep Bedrock identical to Java.
@@ -465,13 +500,22 @@ captcha:
   submit_sound: ""
   trust_duration_seconds: 18000
 
-login_attempts:
-  enabled: true
-  max_tries: 5
-
-otp_attempts:
-  enabled: true
-  max_tries: 5
+attempts:
+  # Upgrading from an older config.yml? login_attempts, otp_attempts and
+  # email_attempts were merged into this block. The old keys are still read
+  # when the new path is missing, so existing values survive; once a key is
+  # edited through /bia settings the new path exists and wins.
+  login:
+    enabled: true
+    max_tries: 5
+  otp:
+    enabled: true
+    max_tries: 5
+  email:
+    max_tries: 5
+    ban_after_offenses: 3
+    ban_durations_seconds: [1800, 7200, 43200, 172800]
+    offense_reset_minutes: 60
 
 login_timeout:
   enabled: true
@@ -479,6 +523,10 @@ login_timeout:
   kick_message: "<red>Authentication timed out. Please reconnect.</red>"
 
 recover:
+  # How long (in minutes) a /bia recover flag stays armed. 0 disables the
+  # expiry; flags written by an older version without a timestamp count as
+  # expired. Valid range: 0-10080.
+  flag_ttl_minutes: 15
   title: "<gold>Reset Password</gold>"
   content: "<gray>An admin has requested you set a new password.</gray>"
   new_password_label: "New password"
@@ -493,7 +541,9 @@ recover:
 
 # Password-set dialog shown once, the first time a player joins via
 # auto.premium_autologin or auto.bedrock_autologin. Has no effect if both
-# of those are false.
+# of those are false, and no effect while auto.fastlogin is on: AuthMeBia
+# does not register the premium account itself in that mode, so there is no
+# placeholder password to replace.
 premium:
   # Master switch for the password-set dialog on first auto-login.
   # When false, auto-logged-in players will not be prompted to set a custom
@@ -587,6 +637,32 @@ custom_screens:
         value: "https://discord.gg/abc"
         width: 200
 
+# Custom menus: dialogs registered into the vanilla pause screen and/or the
+# Quick Actions menu. Unlike custom_screens these are registered at server
+# startup, so a restart is required after editing (no /bia reload), and no
+# placeholders or <icons:name> are available. Button actions: close, open_url,
+# copy, command (no console). Full field notes live in config.yml above the
+# section.
+custom_menus:
+  - id: server_menu
+    enabled: false
+    # pause (default), quick_actions, or both
+    target: pause
+    title: "<gold>Server Menu</gold>"
+    external_title: "<gold>Server Menu</gold>"
+    content: "<gray>Pick an option below.</gray>"
+    allow_close: true
+    button_width: 200
+    buttons:
+      - label: "<green>Close</green>"
+        action: close
+      - label: "<#5865F2>Discord</#5865F2>"
+        action: open_url
+        value: "https://discord.gg/abc"
+      - label: "<aqua>Server rules</aqua>"
+        action: command
+        value: "/rules"
+
 ip_ban:
   enabled: false
   threshold: 10
@@ -637,7 +713,7 @@ custom_icons:
     atlas: items
     sprite: item/barrier
 
-config_version: 5
+config_version: 7
 ```
 
 </details>

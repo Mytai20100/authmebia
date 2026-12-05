@@ -12,7 +12,9 @@ disconnect:
   logout: "<gray>Bạn đã ngắt kết nối khỏi máy chủ."
   too_many_attempts: "<red>Quá nhiều lần nhập sai mật khẩu."
   ip_banned: "<red>IP của bạn (<yellow>{player_ip}</yellow>) đã bị cấm tạm thời do nhập sai mật khẩu quá nhiều lần."
+  email_banned: "<red>Quá nhiều mã email sai. IP của bạn (<yellow>{player_ip}</yellow>) đã bị cấm tạm thời."
   max_registration_exceeded: "<red>Bạn đã vượt quá số lượt đăng ký tối đa ({count}/{max} {names}).</red>"
+  registration_unavailable: "<red>Đăng ký tạm thời không khả dụng. Vui lòng thử lại sau hoặc liên hệ quản trị viên.</red>"
 
 # Nhãn lỗi nội tuyến trong dialog (gắn thêm vào nhãn ô nhập)
 error:
@@ -20,6 +22,7 @@ error:
   password_empty: "Mật khẩu không được để trống"
   passwords_mismatch: "Mật khẩu không khớp"
   captcha_incorrect: "Mã xác minh không đúng"
+  password_too_weak: "Mật khẩu không đáp ứng yêu cầu của máy chủ"
 
 # Tin nhắn in-game (gửi cho người chơi sau khi vào thế giới)
 message:
@@ -96,6 +99,8 @@ settings:
   option_post_spawn: "<white>Sau khi vào</white>"
   label_session_autologin: "<white>Tự đăng nhập theo phiên</white>"
   hover_session_autologin: "<gray>Bỏ qua hộp thoại khi AuthMe chấp nhận phiên hiện có.</gray>"
+  label_fastlogin: "<white>Uỷ quyền cho FastLogin</white>"
+  hover_fastlogin: "<gray>Để FastLogin hoặc FastLoginPlus xác minh người chơi premium và Bedrock, thay cho auto-login của AuthMeBia. Cần cài một trong hai.</gray>"
   label_premium_autologin: "<white>Tự đăng nhập Premium</white>"
   hover_premium_autologin: "<gray>Bỏ qua hộp thoại khi UUID Premium khớp tài khoản đã lưu.</gray>"
   label_bedrock_autologin: "<white>Tự đăng nhập Bedrock</white>"
@@ -110,6 +115,16 @@ settings:
   hover_totp_2fa: "<gray>Hiện hộp thoại mã TOTP của AuthMe sau khi nhập đúng mật khẩu.</gray>"
   label_email: "<white>Xác minh email</white>"
   hover_email: "<gray>Yêu cầu xác minh email sau đăng ký khi AuthMe đã cấu hình email.</gray>"
+  label_email_no_verify: "<white>Hỏi email không cần xác minh</white>"
+  hover_email_no_verify: "<gray>Thu email lúc đăng ký và lưu luôn ở trạng thái đã xác minh, người chơi không phải nhập mã.</gray>"
+  label_unregister_verify: "<white>Mã email khi /unreg</white>"
+  hover_unregister_verify: "<gray>Thay mã xoá tài khoản dạng chat của AuthMe bằng hộp thoại. Cần cấu hình email của AuthMe.</gray>"
+  label_ip_ban: "<white>Cấm IP tạm thời</white>"
+  hover_ip_ban: "<gray>Cấm tạm IP sau nhiều lần sai mật khẩu hoặc sai mã từ địa chỉ đó.</gray>"
+  label_register_notice: "<white>Tiêu đề nhắc đăng ký</white>"
+  hover_register_notice: "<gray>Hiện title trên màn hình khi người chơi chưa đăng ký, kể cả khi tắt hộp thoại.</gray>"
+  label_login_notice: "<white>Tiêu đề nhắc đăng nhập</white>"
+  hover_login_notice: "<gray>Hiện title trên màn hình khi người chơi chưa đăng nhập, kể cả khi tắt hộp thoại.</gray>"
   label_login_timeout: "<white>Hết hạn đăng nhập</white>"
   hover_login_timeout: "<gray>Kick người chơi không xác thực trong thời gian cấu hình.</gray>"
   label_otp_attempts: "<white>Giới hạn lượt nhập OTP</white>"
@@ -160,8 +175,17 @@ config_editor:
   too_large: "<red>Tệp hoặc phần này quá lớn cho một hộp thoại. Hãy chọn phần nhỏ hơn.</red>"
   validation_error: "<red>Dòng {line}: {reason}</red>"
   section_validation_error: "<red>Dòng {section_line} trong phần (dòng {file_line} của tệp): {reason}</red>"
+  page_label: "<gray>Trang {page}/{pages}</gray>"
+  path_label: "<gray>Đang sửa: <white>{path}</white></gray>"
+  key_button: "<white>{key}</white>"
+  prev_page: "<white><- Trước</white>"
+  next_page: "<white>Sau -></white>"
+  up: "<white>Lên</white>"
+  edit_whole: "<white>Sửa cả mục</white>"
+  child_instructions: "<gray>Chọn một khoá để sửa, hoặc sửa cả mục.</gray>"
   unknown_line: "không rõ"
   unknown_reason: "YAML không hợp lệ"
+  command_section_denied: "<red>Để sửa custom_screens hoặc custom_menus cần quyền authmebia.config.commands.</red>"
 
 command:
   player_only: "<red>Lệnh này phải được chạy bởi người chơi.</red>"

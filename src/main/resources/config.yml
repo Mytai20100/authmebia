@@ -112,19 +112,46 @@ auto:
   # with the same IP within the timeout skips needing to log in again),
   # AuthMeBia skips its register/login dialog entirely for that join.
   #
-  # This reproduces AuthMe's own session comparison (matching IP and
-  # timeout against the player's last recorded login) rather than asking
-  # AuthMe whether it already decided the player is authenticated --
-  # AuthMe does not actually evaluate its session feature until later in
-  # the join than AuthMeBia's dialog decision is made, so there is nothing
-  # yet to ask at that point. It has no effect at all unless AuthMe's own
-  # settings.sessions.enabled is also true; if that is false (the AuthMe
-  # default), this flag does nothing.
+  # The check is delegated to AuthMe itself (SessionService#hasValidSession),
+  # which is the same side-effect-free call AuthMe's own pre-join dialog flow
+  # uses to decide whether to skip its dialog. That means AuthMeBia's skip
+  # matches AuthMe's skip exactly, including the IP-change and timeout
+  # branches, and it works the same way on localhost, LAN and behind a proxy.
+  # It has no effect at all unless AuthMe's own settings.sessions.enabled is
+  # also true; if that is false (the AuthMe default), this flag does nothing.
+  #
+  # If AuthMe's SessionService cannot be reached at all, AuthMeBia falls back
+  # to its own last-login comparison. That fallback refuses loopback/private
+  # client addresses, because behind a proxy every player shares one address
+  # and an IP match would then let anyone reuse another player's session.
   #
   # Default: true. When true, a returning player within an active AuthMe
   # session skips AuthMeBia's dialog entirely, matching AuthMe's own
   # pre-join dialog session-skip behavior.
   session_autologin: true
+
+  # If true, premium and Bedrock identity checks are delegated to FastLogin
+  # (or its fork FastLoginPlus) instead of using premium_autologin and
+  # bedrock_autologin above. Requires one of those plugins to be installed and
+  # enabled; with neither present this flag does nothing.
+  #
+  # Why: FastLogin verifies the Mojang session server response itself, which is
+  # the same trust anchor premium_autologin gets from AuthMe, but FastLogin also
+  # covers Bedrock (Geyser/Floodgate) and cracked/proxy setups and is widely
+  # audited. If you do not trust AuthMeBia's own premium/bedrock skip, run
+  # FastLogin and turn this on.
+  #
+  # When enabled:
+  #   - premium_autologin, bedrock_autologin and bedrock_mode above are
+  #     ignored, so nothing is verified twice and the two paths cannot disagree.
+  #   - FastLogin calls AuthMe's forceLogin after the player has joined, so
+  #     AuthMeBia waits a moment after join before showing a dialog and skips it
+  #     when FastLogin already logged the player in.
+  #   - Because FastLogin can only act after join, AuthMeBia also falls back to
+  #     the post-join dialog path even when dialog.menu is true. A pre-join
+  #     dialog would block the player before FastLogin had a chance to verify
+  #     them, which would make every premium/bedrock player see a login form.
+  fastlogin: false
 
 dialog:
   # Master switch for the register/login dialog feature.
@@ -216,6 +243,16 @@ dialog:
     title: "<icons:trial_key> <#4287f5>Create Account</#4287f5>"
     # Body text shown above the input fields. Leave empty for no body text.
     content: "<gray>Welcome, {player}! Please create a password to register.</gray>"
+    # On-screen notice shown while this player still has to register. It is a
+    # normal title + subtitle (NOT part of the dialog), so it is also shown
+    # when dialog.enabled is false and AuthMe's chat commands are used. It is
+    # cleared automatically as soon as the registration finishes.
+    # The timing keys are shared and live under dialog.notice below.
+    notice:
+      enabled: false
+      # Supports MiniMessage, <icons:name>, {player} and PlaceholderAPI.
+      title: "<#4287f5>Create an account to play</#4287f5>"
+      subtitle: "<gray>Use the register screen to continue.</gray>"
     # Label for the password input field.
     password_label: "Password"
     # Label for the confirm-password input field.
@@ -247,6 +284,16 @@ dialog:
     title: "<icons:trial_key> <gold>Login</gold>"
     # Body text shown above the password field.
     content: "<gold>Welcome back, {player}!</gold>"
+    # On-screen notice shown while this player still has to log in. It is a
+    # normal title + subtitle (NOT part of the dialog), so it is also shown
+    # when dialog.enabled is false and AuthMe's chat commands are used. It is
+    # cleared automatically as soon as the login finishes.
+    # The timing keys are shared and live under dialog.notice below.
+    notice:
+      enabled: false
+      # Supports MiniMessage, <icons:name>, {player} and PlaceholderAPI.
+      title: "<gold>Please log in</gold>"
+      subtitle: "<gray>Use the login screen to continue.</gray>"
     # Label for the password input field.
     password_label: "Password"
     # Sound played when clicking the Login/Submit button.
@@ -332,6 +379,20 @@ dialog:
   # button. Only used when allow_close is false. Valid range: 1-200.
   reopen_delay_ticks: 10
 
+  # Timing shared by the register/login on-screen notices configured under
+  # dialog.register.notice and dialog.login.notice. The notice is a normal
+  # Minecraft title/subtitle, so it is also visible when dialog.enabled is
+  # false (AuthMe's own /login and /register chat commands are used then).
+  notice:
+    # Fade-in time in ticks (20 ticks = 1 second). Valid range: 0-200.
+    fade_in_ticks: 10
+    # How long the notice stays fully visible, in ticks. Valid range: 20-12000.
+    # 0 keeps it on screen until the player finishes (logs in or registers),
+    # which is the recommended setting for a login reminder.
+    stay_ticks: 0
+    # Fade-out time in ticks. Valid range: 0-200.
+    fade_out_ticks: 10
+
 # Authentication input mode. Lets players authenticate with a numeric PIN or
 # a per-digit slider grid instead of typing a password. The chosen mode
 # applies to BOTH the register and login dialogs. State for pin/slider entry
@@ -354,6 +415,12 @@ auth_mode:
   #   password - standard text input (current behavior, no change)
   #   pin      - numeric PIN entry using a 3-column button grid (numpad)
   #   slider   - numeric code entry using per-digit +/- buttons
+  #
+  # Registrations made through the dialog are validated with AuthMe's own
+  # password rules (settings.security.minPasswordLength, passwordMaxLength,
+  # passwordRegex and unsafePasswords). A PIN or slider length below AuthMe's
+  # minPasswordLength therefore cannot register new accounts; raise the length
+  # here or lower minPasswordLength in AuthMe's config.yml.
   mode: password
 
   pin:
@@ -493,6 +560,12 @@ captcha:
   # that is not exposed through AuthMe's public API). The same caveat is
   # documented in the source as a `// CAPTCHA NOTE:` comment in AuthMe.java.
   #
+  # IMPORTANT: this is NOT bot protection. The code is rendered as text inside
+  # the dialog, so any script that can read dialog text can solve it. It is a
+  # light attention gate that slows down manual spam; a player gets 5 wrong
+  # entries before the connection is refused. For real protection use AuthMe's
+  # AntiBot settings or a proxy-level rate limit.
+  #
   # When enabled, this also requires AuthMe's own captcha.useCaptcha option
   # to be true in AuthMe's config.yml. If AuthMe has it disabled, the
   # captcha dialog here will not trigger either, even if enabled below is
@@ -522,21 +595,51 @@ captcha:
   # Default: 5 hours (18000 seconds).
   trust_duration_seconds: 18000
 
-login_attempts:
-  # If true, kicks the player after too many wrong password attempts in a
-  # single login dialog session.
-  enabled: true
+attempts:
+  login:
+    # If true, kicks the player after too many wrong password attempts in a
+    # single login dialog session.
+    enabled: true
 
-  # Number of wrong password attempts allowed before the player is kicked.
-  max_tries: 5
+    # Number of wrong password attempts allowed before the player is kicked.
+    max_tries: 5
 
-otp_attempts:
-  # If true, kicks the player after too many wrong 2FA/OTP code attempts
-  # (2FA verification, forgot-password email code, registration email code).
-  enabled: true
+  otp:
+    # If true, kicks the player after too many wrong 2FA/OTP code attempts
+    # (2FA verification, forgot-password email code, registration email code).
+    enabled: true
 
-  # Number of wrong code attempts allowed before the player is kicked.
-  max_tries: 5
+    # Number of wrong code attempts allowed before the player is kicked.
+    max_tries: 5
+
+  email:
+    # Handling of wrong email/OTP codes (registration email verify, forgot
+    # password, and /unreg verification). A "session" is one code dialog: the
+    # player has max_tries chances to enter the right code before the session
+    # ends.
+    #
+    # Wrong codes also feed ip_ban below; this section is the per-player
+    # escalation on top of that.
+
+    # Number of wrong codes allowed in one code dialog before the player is
+    # kicked. Valid range: 1-20.
+    max_tries: 5
+
+    # Number of exhausted code sessions (each one kicks the player) that are
+    # forgiven before the offending IP is temporarily banned instead of kicked.
+    # 0 disables the ban escalation and keeps the plain kick.
+    # Offenses are counted per player and persist across restarts/reloads.
+    ban_after_offenses: 3
+
+    # Ban durations in seconds for each escalation level after
+    # ban_after_offenses is reached. The 1st ban uses the 1st value, the 2nd
+    # ban uses the 2nd value, and so on; the last value is reused.
+    ban_durations_seconds: [1800, 7200, 43200, 172800]
+
+    # How long (in minutes) an offense is remembered before it is forgiven.
+    # A player who behaves for this long starts again at zero offenses.
+    # Valid range: 1-10080.
+    offense_reset_minutes: 60
 
 login_timeout:
   # If true, kicks or re-shows the dialog if the player hasn't authenticated
@@ -553,10 +656,19 @@ login_timeout:
 
 recover:
   # Admin-forced password reset. Run /bia recover <player> (permission
-  # bia.admin.recover) to flag a player; on their next login (or immediately
+  # bia.admin.recover; server operators always have access) to flag a player;
+  # on their next login (or immediately
   # if they are online) they are shown this two-field reset dialog instead of
   # the normal login dialog. The flag is stored per player under
   # plugins/AuthMeBia/data/<uuid>/data.yml (the same file as the bypass list).
+
+  # How long (in minutes) a /bia recover flag stays armed. The timestamp is
+  # stored next to the flag (data.yml key "recover_requested"); after this
+  # many minutes the flag is dropped and the player gets the normal login
+  # dialog instead. Valid range: 0-10080. 0 disables the expiry.
+  # Flags written by an older AuthMeBia version without a usable timestamp
+  # are treated as expired on load, so re-run /bia recover if they matter.
+  flag_ttl_minutes: 15
 
   # Title of the reset dialog. Supports MiniMessage.
   title: "<gold>Reset Password</gold>"
@@ -648,6 +760,12 @@ email:
   #
   # For asking for an email during registration without verification, see
   # dialog.register.email_add_nonverify above.
+  #
+  # Once the code is accepted the address is stored on the account and the
+  # player is marked verified for this session with AuthMe's own
+  # VerificationCodeManager, exactly like /email code does. So a player who
+  # just verified during registration is not asked for a second code by
+  # /unreg, /changepassword or /email in the same session.
   enabled: false
 
   # Replace AuthMe's chat-based /unreg verification code with a dialog.
@@ -953,6 +1071,93 @@ custom_screens:
   #       action: command
   #       value: "/rules"
 
+# Custom menus — dialogs that live in the vanilla pause screen and/or the
+# Quick Actions menu (the dialog opened with the Quick Actions keybind).
+#
+# Unlike custom_screens above, these are registered into the client's dialog
+# registry while the server is still starting up. That has three consequences
+# you must know about:
+#
+#   1. A server restart is required after editing this section. /bia reload
+#      does not (and cannot) re-register them.
+#   2. Placeholders are not available: no {player}, no PlaceholderAPI, no
+#      <icons:name> tag. Only plain MiniMessage formatting.
+#   3. Buttons cannot run server-side code, so "console" is not supported
+#      here. Use "command" (runs as the player), "open_url", "copy", or
+#      "close".
+#
+# Requires Paper 1.21.7 or newer: that is the first Paper release whose API can
+# register dialogs and dialog tags. On older servers the entries are ignored and
+# one warning is logged at startup; nothing crashes.
+#
+# Each menu supports:
+#   id             - unique identifier. Lowercase letters, digits, "_", "-"
+#                    and "." only; anything else is replaced with "_".
+#   enabled        - true/false (default: true)
+#   target         - where the menu appears:
+#                      pause          (default) - pause screen
+#                      quick_actions            - Quick Actions menu
+#                      both                     - both places
+#   title          - dialog title, MiniMessage
+#   external_title - optional title shown in the pause button / options list
+#                    before the menu is opened. Defaults to title.
+#   content        - dialog body, MiniMessage and \n
+#   allow_close    - whether the player can dismiss with ESC (default: true)
+#   button_width   - default button width in pixels (default: dialog.button_width)
+#   buttons        - list of buttons, see below
+#
+# Each button supports:
+#   label   - button text, MiniMessage
+#   action  - close, open_url, copy, command (as the player)
+#   value   - URL/text/command depending on action
+#   width   - button width in pixels (overrides button_width)
+#
+# "command" runs as the player. A leading slash is accepted but stripped
+# before the command is sent, because the dialog action expects the command
+# name without it.
+#
+# How multiple menus behave:
+#   - pause + target: one entry  -> the pause button opens it directly.
+#   - pause + 2+ entries         -> the pause button opens the vanilla
+#                                   "Custom Options" list, where the player
+#                                   picks one of them (shown by external_title).
+#   - quick_actions + any number -> the entries are listed in the Quick Actions
+#                                   menu itself.
+custom_menus:
+  - id: server_menu
+    enabled: false
+    target: pause
+    title: "<gold>Server Menu</gold>"
+    external_title: "<gold>Server Menu</gold>"
+    content: "<gray>Pick an option below.</gray>"
+    allow_close: true
+    button_width: 200
+    buttons:
+      - label: "<green>Close</green>"
+        action: close
+      - label: "<#5865F2>Discord</#5865F2>"
+        action: open_url
+        value: "https://discord.gg/abc"
+      - label: "<aqua>Server rules</aqua>"
+        action: command
+        value: "/rules"
+
+  # Example: a second pause-screen entry, so the vanilla "Custom Options"
+  # picker is used instead of opening a menu directly.
+  # - id: quick_help
+  #   enabled: false
+  #   target: both
+  #   title: "<gold>Help</gold>"
+  #   external_title: "<gold>Help</gold>"
+  #   content: "<gray>Useful links and commands.</gray>"
+  #   buttons:
+  #     - label: "<aqua>Read the rules</aqua>"
+  #       action: command
+  #       value: "/rules"
+  #     - label: "<yellow>Copy Discord link</yellow>"
+  #       action: copy
+  #       value: "https://discord.gg/abc"
+
 # Custom toast notifications (the small achievement-style popup in the top
 # right corner of the screen). Each entry is shown once per matching player
 # event.
@@ -1031,4 +1236,4 @@ ip_ban:
   # The last value is reused for any further offense beyond the list.
   ban_durations_seconds: [600, 1800, 3600, 86400]
 
-config_version: 5
+config_version: 7

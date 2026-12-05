@@ -42,6 +42,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,6 +51,13 @@ import java.util.concurrent.TimeUnit;
 public class AuthMe implements Listener {
 
     private static final long AUTH_RESULT_TIMEOUT_MS = 5000L;
+    /**
+     * How long the post-join decision waits for FastLogin's force-login. FastLogin
+     * runs its own task 10 ticks after join (DELAY_LOGIN in its ConnectionListener)
+     * and the AuthMe login event arrives a moment later, so 2 seconds leaves room
+     * without making a cracked player stare at nothing.
+     */
+    private static final long FASTLOGIN_WAIT_TICKS = 40L;
     private final AuthMeBia plugin;
     private Object api;
     private Method isRegistered;
@@ -72,6 +80,9 @@ public class AuthMe implements Listener {
     private volatile int cachedMaxRegPerIp = 0;
     private Object playerCache;
     private Method pcIsAuthenticatedByName;
+    private Method pcRemovePlayer;
+    private Object sessionService;
+    private Method sessionHasValid;
     private Object emailService;
     private Method emailHasAllInfo;
     private Method emailSendVerification;
@@ -81,11 +92,36 @@ public class AuthMe implements Listener {
     private Method dsUpdateEmail;
     private Method authSetEmail;
     public final Map<UUID, String> pendingEmail = new ConcurrentHashMap<>();
+    /**
+     * Players whose registration email code was accepted but whose account is
+     * not created yet. AuthMe's VerificationCodeManager can only be updated
+     * once the account exists, so the flag is kept here and applied when the
+     * registration completes.
+     */
+    public final Set<UUID> pendingEmailVerified = ConcurrentHashMap.newKeySet();
     private Object totpAuthenticator;
     private Method totpCheckCode;
     private Method authGetTotpKey;
+    private Object tempbanManager;
+    private Method tempbanIncrease;
+    private Method tempbanReset;
+    private Method tempbanShould;
+    private Method tempbanApply;
+    private Object loginCaptchaManager;
+    private Method captchaIncrease;
+    private Method captchaRequiredMethod;
+    private Method captchaReset;
+    private Object validationService;
+    private Method validatePassword;
+    private Method validationHasError;
+    private Method validationMessageKey;
+    private Method validationArgs;
+    private Object messages;
+    private Method messagesRetrieveSingle;
     private volatile boolean cachedBlindEffectEnabled = false;
     private volatile boolean cachedAuthMeCaptchaEnabled = false;
+    private volatile boolean cachedTempbanEnabled = false;
+    private volatile long cachedTempbanLengthMinutes = 480L;
     private volatile Boolean debugCaptchaOverride = null;
     private volatile Boolean debugEmailOverride = null;
     private volatile boolean cachedSessionsEnabled = false;
@@ -111,7 +147,6 @@ public class AuthMe implements Listener {
     private final java.util.Set<UUID> pendingRegistrationNotify = ConcurrentHashMap.newKeySet();
     private final java.util.Set<UUID> firstRegistrationDone = ConcurrentHashMap.newKeySet();
     private final Map<UUID, Boolean> registrationFirstJoin = new ConcurrentHashMap<>();
-    private final java.util.Set<UUID> unregisterReplay = ConcurrentHashMap.newKeySet();
     // Registration paths overlap: AuthMe may fire RegisterEvent and a
     // LoginEvent for the same registration, and finishRegisterLogin runs as
     // well. Only the first call in a session may send a webhook; unregistering
@@ -170,13 +205,27 @@ public class AuthMe implements Listener {
             dsHasSession = dsClass.getMethod("hasSession", String.class);
             dsGetAllAuthsByIp = dsClass.getMethod("getAllAuthsByIp", String.class);
             Class<?> authClass = Class.forName("fr.xephi.authme.data.auth.PlayerAuth");
-            authIsPremium = authClass.getMethod("isPremium");
-            authGetPremiumUuid = authClass.getMethod("getPremiumUuid");
             authGetEmail = authClass.getMethod("getEmail");
         } catch (Throwable t) {
-            plugin.getLogger().warning("AuthMe DataSource reflection unavailable; premium skip and "
-                    + "session autologin both disabled (" + t + ")");
+            plugin.getLogger().warning("AuthMe DataSource reflection unavailable; "
+                    + "session autologin disabled (" + t + ")");
             dataSource = null;
+        }
+
+        // Premium accessors are bound separately: they only exist from AuthMe
+        // 6.0.0 onward, and a missing method must not take the DataSource bind
+        // (and with it the TOTP check) down with it.
+        if (dataSource != null) {
+            try {
+                Class<?> authClass = Class.forName("fr.xephi.authme.data.auth.PlayerAuth");
+                authIsPremium = authClass.getMethod("isPremium");
+                authGetPremiumUuid = authClass.getMethod("getPremiumUuid");
+            } catch (Throwable t) {
+                plugin.getLogger().warning("AuthMe premium accessors unavailable; "
+                        + "premium skip disabled. This AuthMe build predates 6.0.0 (" + t + ")");
+                authIsPremium = null;
+                authGetPremiumUuid = null;
+            }
         }
 
         try {
@@ -185,11 +234,32 @@ public class AuthMe implements Listener {
             playerCache = pcField.get(api);
             Class<?> pcClass = Class.forName("fr.xephi.authme.data.auth.PlayerCache");
             pcIsAuthenticatedByName = pcClass.getMethod("isAuthenticated", String.class);
+            pcRemovePlayer = pcClass.getMethod("removePlayer", String.class);
         } catch (Throwable t) {
             plugin.getLogger().info("AuthMe PlayerCache reflection unavailable; "
                     + "post-join session dialog-skip fallback disabled, but "
                     + "auto.session_autologin still works via getLastIp/getLastLoginTime (" + t + ")");
             playerCache = null;
+            pcRemovePlayer = null;
+        }
+
+        // AuthMe's own session check. It compares the stored session against the
+        // account's last IP and login time exactly like /login's session resume,
+        // so AuthMeBia does not have to keep a second, subtly different copy.
+        try {
+            Object authMePlugin = api.getClass().getMethod("getPlugin").invoke(api);
+            java.lang.reflect.Field injField = authMePlugin.getClass().getDeclaredField("injector");
+            injField.setAccessible(true);
+            Object injector = injField.get(authMePlugin);
+            Method getSingleton = Class.forName("ch.jalu.injector.Injector").getMethod("getSingleton", Class.class);
+
+            Class<?> sessionClass = Class.forName("fr.xephi.authme.service.SessionService");
+            sessionService = getSingleton.invoke(injector, sessionClass);
+            sessionHasValid = sessionClass.getMethod("hasValidSession", String.class, String.class);
+        } catch (Throwable t) {
+            plugin.getLogger().info("AuthMe SessionService reflection unavailable; "
+                    + "auto.session_autologin falls back to its own last-login comparison (" + t + ")");
+            sessionService = null;
         }
 
         try {
@@ -241,9 +311,231 @@ public class AuthMe implements Listener {
             totpCheckCode = totpClass.getMethod("checkCode", playerAuthClass, String.class);
             authGetTotpKey = playerAuthClass.getMethod("getTotpKey");
         } catch (Throwable t) {
-            plugin.getLogger().info("AuthMe TOTP reflection unavailable; 2FA dialog disabled (" + t + ")");
+            plugin.getLogger().warning("AuthMe TOTP reflection unavailable; "
+                    + "2FA cannot be enforced (" + t + ")");
             totpAuthenticator = null;
         }
+
+        // AuthMe's own brute-force protection. Delegating to it is what makes
+        // the dialog login behave like /login: the failure counter, the tempban
+        // and the login captcha are the exact ones AuthMe already configured.
+        try {
+            Object authMePlugin = api.getClass().getMethod("getPlugin").invoke(api);
+            java.lang.reflect.Field injField = authMePlugin.getClass().getDeclaredField("injector");
+            injField.setAccessible(true);
+            Object injector = injField.get(authMePlugin);
+            Method getSingleton = Class.forName("ch.jalu.injector.Injector").getMethod("getSingleton", Class.class);
+
+            Class<?> tempbanClass = Class.forName("fr.xephi.authme.data.TempbanManager");
+            tempbanManager = getSingleton.invoke(injector, tempbanClass);
+            tempbanIncrease = tempbanClass.getMethod("increaseCount", String.class, String.class);
+            tempbanReset = tempbanClass.getMethod("resetCount", String.class, String.class);
+            tempbanShould = tempbanClass.getMethod("shouldTempban", String.class);
+            tempbanApply = tempbanClass.getMethod("tempbanPlayer", Player.class);
+
+            Class<?> captchaClass = Class.forName("fr.xephi.authme.data.captcha.LoginCaptchaManager");
+            loginCaptchaManager = getSingleton.invoke(injector, captchaClass);
+            captchaIncrease = captchaClass.getMethod("increaseLoginFailureCount", String.class);
+            captchaRequiredMethod = captchaClass.getMethod("isCaptchaRequired", String.class);
+            captchaReset = captchaClass.getMethod("resetLoginFailureCount", String.class);
+        } catch (Throwable t) {
+            plugin.getLogger().info("AuthMe tempban/captcha reflection unavailable; "
+                    + "dialog logins fall back to AuthMeBia's own attempt counters (" + t + ")");
+            tempbanManager = null;
+            loginCaptchaManager = null;
+        }
+
+        // Password validation + message translation, so the dialog rejects
+        // exactly the passwords AuthMe's /register would reject.
+        try {
+            Object authMePlugin = api.getClass().getMethod("getPlugin").invoke(api);
+            java.lang.reflect.Field injField = authMePlugin.getClass().getDeclaredField("injector");
+            injField.setAccessible(true);
+            Object injector = injField.get(authMePlugin);
+            Method getSingleton = Class.forName("ch.jalu.injector.Injector").getMethod("getSingleton", Class.class);
+
+            Class<?> validationClass = Class.forName("fr.xephi.authme.service.ValidationService");
+            validationService = getSingleton.invoke(injector, validationClass);
+            validatePassword = validationClass.getMethod("validatePassword", String.class, String.class);
+
+            Class<?> resultClass = Class.forName("fr.xephi.authme.service.ValidationService$ValidationResult");
+            validationHasError = resultClass.getMethod("hasError");
+            validationMessageKey = resultClass.getMethod("getMessageKey");
+            validationArgs = resultClass.getMethod("getArgs");
+
+            Class<?> messagesClass = Class.forName("fr.xephi.authme.message.Messages");
+            messages = getSingleton.invoke(injector, messagesClass);
+            messagesRetrieveSingle = messagesClass.getMethod("retrieveSingle",
+                    String.class, Class.forName("fr.xephi.authme.message.MessageKey"), String[].class);
+        } catch (Throwable t) {
+            plugin.getLogger().info("AuthMe password validation reflection unavailable; "
+                    + "dialog passwords are only checked for length (" + t + ")");
+            validationService = null;
+        }
+    }
+
+    /**
+     * Runs AuthMe's own password rules against a password chosen in a dialog.
+     *
+     * @return null when the password is acceptable, otherwise the message to
+     *         show the player (AuthMe's translated text when available)
+     */
+    public String validatePasswordFor(String name, String password) {
+        if (password == null) return null;
+        if (validationService != null && validatePassword != null) {
+            try {
+                Object result = validatePassword.invoke(validationService, password, name);
+                if (!(boolean) validationHasError.invoke(result)) return null;
+                Object key = validationMessageKey.invoke(result);
+                Object args = validationArgs.invoke(result);
+                if (messages != null && messagesRetrieveSingle != null && key != null) {
+                    String text = (String) messagesRetrieveSingle.invoke(messages, name,
+                            key, args == null ? new String[0] : (String[]) args);
+                    if (text != null && !text.isBlank()) return stripLegacyColors(text);
+                }
+                return plugin.lang().errorPasswordTooWeak();
+            } catch (Throwable ignored) {
+            }
+        }
+        return fallbackValidatePassword(password);
+    }
+
+    /**
+     * AuthMe messages use the legacy {@code &c} colour syntax; the dialog
+     * renders MiniMessage, where those codes would appear literally.
+     */
+    private static String stripLegacyColors(String text) {
+        return text.replaceAll("(?i)[&\u00a7][0-9a-fk-or]", "").trim();
+    }
+
+    private String fallbackValidatePassword(String password) {
+        if (password.length() < 4) return plugin.lang().errorPasswordTooWeak();
+        return null;
+    }
+
+    /**
+     * Mirrors the bookkeeping AuthMe's own login path does for a wrong
+     * password: it feeds both the tempban counter and the login captcha
+     * counter, so brute-force protection works across reconnects.
+     */
+    public void recordLoginFailure(String ip, String name) {
+        if (ip == null || ip.isBlank() || name == null) return;
+        String account = name.toLowerCase(java.util.Locale.ROOT);
+        try {
+            if (tempbanIncrease != null) tempbanIncrease.invoke(tempbanManager, ip, account);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (captchaIncrease != null) captchaIncrease.invoke(loginCaptchaManager, account);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Mirrors AuthMe's counter reset after a successful login.
+     */
+    public void resetLoginFailures(String ip, String name) {
+        if (name == null) return;
+        String account = name.toLowerCase(java.util.Locale.ROOT);
+        try {
+            if (tempbanReset != null && ip != null) tempbanReset.invoke(tempbanManager, ip, account);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (captchaReset != null) captchaReset.invoke(loginCaptchaManager, account);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * @return true when AuthMe's tempban threshold for this IP has been reached
+     */
+    public boolean shouldTempban(String ip) {
+        if (tempbanShould == null || ip == null || ip.isBlank()) return false;
+        try {
+            return (boolean) tempbanShould.invoke(tempbanManager, ip);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public void applyTempban(Player player) {
+        if (tempbanApply == null || player == null) return;
+        try {
+            tempbanApply.invoke(tempbanManager, player);
+        } catch (Throwable t) {
+            plugin.getLogger().warning("tempbanPlayer failed for " + player.getName() + ": " + t.getMessage());
+        }
+    }
+
+    /**
+     * @return true when AuthMe wants a login captcha for this account
+     */
+    public boolean isLoginCaptchaRequired(String name) {
+        if (captchaRequiredMethod == null || name == null) return false;
+        try {
+            return (boolean) captchaRequiredMethod.invoke(loginCaptchaManager,
+                    name.toLowerCase(java.util.Locale.ROOT));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether AuthMe's TOTP backend could be bound. When it could not, no
+     * account can be verified against a TOTP key, so the caller must not
+     * silently treat "unknown" as "2FA not enabled".
+     */
+    public boolean totpBackendAvailable() {
+        return totpAuthenticator != null && dataSource != null && dsGetAuth != null && authGetTotpKey != null;
+    }
+
+    /**
+     * Length of AuthMe's tempban, in seconds, taken from AuthMe's own config.
+     * Falls back to 8 hours (AuthMe's default) when the key is unreadable.
+     */
+    public long tempbanLengthSeconds() {
+        ensureAuthMeConfigFresh();
+        long minutes = cachedTempbanLengthMinutes;
+        if (minutes <= 0) minutes = 480;
+        return minutes * 60L;
+    }
+
+    public boolean authMeTempbanEnabled() {
+        ensureAuthMeConfigFresh();
+        return cachedTempbanEnabled;
+    }
+
+    /** Whether AuthMe's own login captcha is switched on in AuthMe's config. */
+    public boolean authMeCaptchaEnabled() {
+        ensureAuthMeConfigFresh();
+        return debugCaptchaOverride != null ? debugCaptchaOverride : cachedAuthMeCaptchaEnabled;
+    }
+
+    /**
+     * Applies AuthMe's tempban to an IP without a Player object (used on the
+     * pre-join path, where only a configuration connection exists).
+     */
+    public void tempbanIp(String ip, String reason) {
+        if (ip == null || ip.isBlank()) return;
+        plugin.ipGuard().ban(ip, tempbanLengthSeconds(), reason);
+    }
+
+    /**
+     * Records a wrong password in AuthMe's own counters and returns the
+     * disconnect message when AuthMe has reached its tempban threshold.
+     *
+     * <p>Returns {@code null} when the caller should keep the player connected
+     * and let them retry. This is what makes the dialog login honour
+     * {@code Security.tempban.*} across reconnects instead of only counting
+     * attempts inside one dialog session.</p>
+     */
+    public net.kyori.adventure.text.Component registerWrongPassword(String name, String ip) {
+        recordLoginFailure(ip, name);
+        if (!authMeTempbanEnabled()) return null;
+        if (!shouldTempban(ip)) return null;
+        tempbanIp(ip, plugin.lang().ipBanReason(ip));
+        return plugin.lang().disconnectIpBanned(name, ip);
     }
 
     public void refreshAuthMeConfigCache() {
@@ -255,6 +547,7 @@ public class AuthMe implements Listener {
         if (authme == null) {
             cachedBlindEffectEnabled = false;
             cachedAuthMeCaptchaEnabled = false;
+            cachedTempbanEnabled = false;
             cachedPremiumEnabled = false;
             cachedSessionsEnabled = false;
             cachedMaxRegPerIp = 0;
@@ -266,6 +559,7 @@ public class AuthMe implements Listener {
         if (!file.exists()) {
             cachedBlindEffectEnabled = false;
             cachedAuthMeCaptchaEnabled = false;
+            cachedTempbanEnabled = false;
             cachedPremiumEnabled = false;
             cachedSessionsEnabled = false;
             cachedMaxRegPerIp = 0;
@@ -285,6 +579,8 @@ public class AuthMe implements Listener {
             cachedSessionsEnabled = yaml.getBoolean("settings.sessions.enabled", false);
             cachedSessionTimeoutMinutes = yaml.getLong("settings.sessions.timeout", 10);
             cachedAuthMeCaptchaEnabled = yaml.getBoolean("Security.captcha.useCaptcha", false);
+            cachedTempbanEnabled = yaml.getBoolean("Security.tempban.enableTempban", false);
+            cachedTempbanLengthMinutes = yaml.getLong("Security.tempban.tempbanLength", 480L);
             cachedPremiumEnabled = yaml.getBoolean("settings.enablePremium", false);
             cachedMaxRegPerIp = yaml.getInt("settings.restrictions.maxRegPerIp", 1);
             cachedConfigLastModified = file.lastModified();
@@ -292,6 +588,7 @@ public class AuthMe implements Listener {
             plugin.getLogger().warning("Could not read AuthMe config.yml: " + e.getMessage());
             cachedBlindEffectEnabled = false;
             cachedAuthMeCaptchaEnabled = false;
+            cachedTempbanEnabled = false;
             cachedPremiumEnabled = false;
         }
     }
@@ -321,13 +618,20 @@ public class AuthMe implements Listener {
         // joins. A second connection using the same name (offline-mode UUIDs are
         // name-derived) is disconnected instead of being able to take over this
         // connection's pending state.
-        PrejoinClaim.Session session = prejoinClaims.acquire(name, connection);
+        PrejoinClaim.Session session = prejoinClaims.acquire(name, connection, prejoinClaimTtlMillis());
         if (session == null) {
             connection.disconnect(plugin.lang().disconnectAlreadyConnecting(IpGuard.resolveIp(connection)));
             return;
         }
         try {
             if (plugin.biaList().isBypassed(uuid)) {
+                return;
+            }
+
+            // FastLogin verifies the identity after the player has joined and then
+            // logs them in through AuthMe. A pre-join dialog would block the player
+            // before that can happen, so the whole dialog moves to post-join.
+            if (plugin.cfg().fastloginEnabled()) {
                 return;
             }
 
@@ -401,6 +705,12 @@ public class AuthMe implements Listener {
                 ensureAuthMeConfigFresh();
                 if (cachedMaxRegPerIp > 0 && ip != null && !isLoopbackIp(ip)) {
                     java.util.List<String> other = getAuthsByIp(ip);
+                    if (other == null) {
+                        plugin.getLogger().severe("Cannot read the accounts registered from " + ip
+                                + ", so AuthMe's maxRegPerIp limit cannot be enforced. Refusing the registration.");
+                        connection.disconnect(lang.disconnectRegistrationUnavailable(ip));
+                        return;
+                    }
                     if (other.size() >= cachedMaxRegPerIp) {
                         connection.disconnect(lang.disconnectMaxRegistrationExceeded(ip, cachedMaxRegPerIp,
                                 other.size(), String.join(", ", other)));
@@ -423,9 +733,10 @@ public class AuthMe implements Listener {
                 session.setForceLogin(true);
                 authed.set(true);
             } else {
-                boolean ok = Login.showLoginBlocking(connection, name, cfg, lang, this, plugin.ipGuard(), ip);
-                if (!ok) {
-                    connection.disconnect(lang.disconnectLoginFailed(ip));
+                net.kyori.adventure.text.Component failure = Login.showLoginBlocking(connection, name, cfg, lang, this,
+                        plugin.ipGuard(), ip);
+                if (failure != null) {
+                    connection.disconnect(failure);
                 } else {
                     showPrejoinScreensBlocking(connection, name);
                     if (!ConnectionState.isConnected(connection)) return;
@@ -509,6 +820,9 @@ public class AuthMe implements Listener {
         }
         firstRegistrationDone.remove(uuid);
         registrationFirstJoin.remove(uuid);
+        // A recover flag that lapsed while the server was running must not
+        // still redirect this login to the reset dialog.
+        plugin.recoverStore().sweepExpired();
         // registrationNotified is cleared on quit and on unregister; keeping it
         // here would let a registration reported during the join event be
         // announced twice by a later callback.
@@ -533,8 +847,9 @@ public class AuthMe implements Listener {
         String pendingPassword = pending.registerPassword();
         if (pendingPassword != null) {
             boolean doLogin = pending.forceLogin();
-            if (doLogin && pending.email() != null) {
-                pendingEmail.put(uuid, pending.email());
+            if (doLogin) {
+                if (pending.email() != null) pendingEmail.put(uuid, pending.email());
+                if (pending.emailVerified()) pendingEmailVerified.add(uuid);
             }
             boolean numeric = plugin.cfg().authMode() != Mode.PASSWORD;
             if (numeric) {
@@ -542,9 +857,17 @@ public class AuthMe implements Listener {
                     if (doLogin) {
                         registerAndLoginNumeric(player, pendingPassword);
                     } else {
-                        String kick = checkMaxRegistrationPerIp(player.getName(), Util.ipOf(player), player);
+                        net.kyori.adventure.text.Component kick =
+                                checkMaxRegistrationPerIp(player.getName(), Util.ipOf(player), player);
                         if (kick != null) {
-                            player.kick(net.kyori.adventure.text.Component.text(kick));
+                            player.kick(kick);
+                            return;
+                        }
+                        String weak = validatePasswordFor(player.getName(), pendingPassword);
+                        if (weak != null) {
+                            plugin.getLogger().warning("Rejected PIN/slider registration for "
+                                    + player.getName() + ": " + weak);
+                            player.kick(net.kyori.adventure.text.Component.text(weak));
                             return;
                         }
                         if (!registerPlayerNoValidation(player.getName(), pendingPassword)) {
@@ -561,20 +884,70 @@ public class AuthMe implements Listener {
         }
 
         boolean authenticated = isAuthenticated(player);
-        boolean sessionAuthenticated = plugin.cfg().sessionAutologinEnabled()
-                && isSessionAuthenticated(player.getName());
+        // FastLogin/FastLoginPlus verify the identity after join and log the player
+        // in through AuthMe. Give them that window before deciding to show a dialog,
+        // otherwise every premium/Bedrock player would be asked to log in manually.
+        if (!authenticated && plugin.cfg().fastloginEnabled() && !plugin.biaList().isBypassed(uuid)) {
+            awaitFastLogin(player);
+            return;
+        }
+        showPostJoinDecision(player, authenticated, false);
+    }
+
+    /**
+     * Waits for FastLogin's force-login to land, then falls back to the normal
+     * post-join decision if it did not (cracked player, FastLogin not verifying
+     * this connection, or AuthMe refusing the login).
+     */
+    private void awaitFastLogin(Player player) {
+        runLater(player, () -> {
+            if (!player.isOnline()) return;
+            boolean authenticated = isAuthenticated(player);
+            if (authenticated) {
+                schedulePostJoinScreens(player);
+                return;
+            }
+            showPostJoinDecision(player, false, true);
+        }, FASTLOGIN_WAIT_TICKS);
+    }
+
+    private void showPostJoinDecision(Player player, boolean authenticated, boolean forcePostJoin) {
+        UUID uuid = player.getUniqueId();
+        // `isSessionAuthenticated` is deliberately not consulted here: it reads the
+        // same name-keyed PlayerCache as `isAuthenticated` above, so it adds nothing
+        // to the decision while looking like an independent session check. The
+        // session shortcut is `isSessionEligibleByLastLogin` below, which compares
+        // the stored session against this connection's IP.
         boolean sessionSkip = plugin.cfg().sessionAutologinEnabled()
-                && (sessionAuthenticated
-                        || isSessionEligibleByLastLogin(player.getName(), Util.ipOf(player)));
-        if (plugin.cfg().dialogEnabled() && !plugin.cfg().dialogPreSpawn()
+                && isSessionEligibleByLastLogin(player.getName(), Util.ipOf(player));
+        // In FastLogin mode the built-in premium skip must not decide anything:
+        // FastLogin is the one that verifies the identity, and a premium UUID
+        // match alone would leave the player with neither a login nor a dialog.
+        boolean premiumSkip = !plugin.cfg().fastloginEnabled()
+                && isPremiumSkip(uuid, player.getName());
+        if (plugin.cfg().dialogEnabled() && (!plugin.cfg().dialogPreSpawn() || forcePostJoin)
                 && !plugin.biaList().isBypassed(uuid)
-                && !isPremiumSkip(uuid, player.getName())
+                && !premiumSkip
                 && !sessionSkip
                 && !authenticated) {
             showPostJoinAuth(player);
-        } else if (authenticated || sessionAuthenticated) {
+        } else if (authenticated) {
             schedulePostJoinScreens(player);
+        } else if (!plugin.biaList().isBypassed(uuid)
+                && !sessionSkip
+                && !premiumSkip) {
+            showAuthNotice(player, resolveEffectiveCfg(uuid), !isRegisteredByName(player.getName()));
         }
+    }
+
+    /**
+     * Shows the configurable "you still have to authenticate" title/subtitle.
+     * Kept separate from the dialogs so it also works with
+     * {@code dialog.enabled: false}, where AuthMe's chat commands are used.
+     */
+    private void showAuthNotice(Player player, Cfg cfg, boolean register) {
+        if (player == null || !player.isOnline()) return;
+        plugin.authNotices().show(player, cfg, register);
     }
 
     private void schedulePostJoinScreens(Player player) {
@@ -597,6 +970,8 @@ public class AuthMe implements Listener {
         boolean recover = registered && plugin.recoverStore().isFlagged(uuid);
         boolean dialogsSupported = Version.supportsDialogs(uuid, player, cfg.dialogMinProtocolVersion());
         boolean numericMode = cfg.authMode() == Mode.PIN || cfg.authMode() == Mode.SLIDER;
+
+        showAuthNotice(player, cfg, !registered);
 
         if (dialogsSupported) {
             runOnPlayer(player, () -> {
@@ -654,6 +1029,7 @@ public class AuthMe implements Listener {
         if (!biaInitiated) {
             closeAuthDialog(player);
         }
+        plugin.authNotices().clear(player);
         queueTitleTrigger(player, "is_login");
         queueTitleTrigger(player, Boolean.TRUE.equals(firstJoinSessions.get(uuid))
                 ? "is_firstjoin" : "is_rejoin");
@@ -675,6 +1051,7 @@ public class AuthMe implements Listener {
         Player player = event.getPlayer();
         if (player == null) return;
         registeredThisSession.add(player.getUniqueId());
+        plugin.authNotices().clear(player);
         queueTitleTrigger(player, "is_registed");
         notifyRegistration(player);
         schedulePostJoinScreens(player);
@@ -693,6 +1070,7 @@ public class AuthMe implements Listener {
         registrationNotified.remove(uuid);
         registrationFirstJoin.remove(uuid);
         pendingEmail.remove(uuid);
+        pendingEmailVerified.remove(uuid);
         Unregister.clearSession(uuid);
         postJoinScreensHandled.remove(uuid);
         recoveredThisSession.remove(uuid);
@@ -702,7 +1080,11 @@ public class AuthMe implements Listener {
         runOnPlayer(player, () -> {
             if (!player.isOnline() || isAuthenticated(player)) return;
             closeDialog(player);
-            showPostJoinAuth(player);
+            if (plugin.cfg().dialogEnabled() && !plugin.biaList().isBypassed(uuid)) {
+                showPostJoinAuth(player);
+            } else {
+                showAuthNotice(player, resolveEffectiveCfg(uuid), false);
+            }
         });
     }
 
@@ -714,8 +1096,9 @@ public class AuthMe implements Listener {
     /**
      * AuthMe sends a verification code in chat and asks the player to run
      * /email code when an account with a stored email uses /unreg. Replace
-     * that with a dialog, then replay the original command so AuthMe still
-     * performs its normal password check.
+     * that with a dialog, then verify the account password directly and
+     * remove the account, so the password never has to be replayed as a
+     * command.
      */
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onUnregisterCommand(PlayerCommandPreprocessEvent event) {
@@ -723,9 +1106,8 @@ public class AuthMe implements Listener {
         if (!plugin.cfg().dialogEnabled()) return;
         Player player = event.getPlayer();
         UUID uuid = player.getUniqueId();
-        if (unregisterReplay.contains(uuid)) return;
-        String command = unregisterCommand(event.getMessage());
-        if (command == null) return;
+        String password = unregisterPassword(event.getMessage());
+        if (password == null) return;
         if (!isAuthenticated(player)) return;
         if (plugin.biaList().isBypassed(uuid)) return;
         if (!Version.supportsDialogs(uuid, player, plugin.cfg().dialogMinProtocolVersion())) return;
@@ -733,14 +1115,14 @@ public class AuthMe implements Listener {
         String email = getStoredEmail(player.getName());
         if (email == null || email.isBlank()) return;
         event.setCancelled(true);
-        Unregister.start(player, plugin.cfg(), plugin.lang(), this, plugin.ipGuard(), command);
+        Unregister.start(player, plugin.cfg(), plugin.lang(), this, plugin.ipGuard(), password);
     }
 
     /**
-     * Returns the command without the leading slash when it is /unreg or
-     * /unregister (also namespaced forms such as authme:unreg), else null.
+     * Returns the password argument when the message is /unreg or /unregister
+     * (also namespaced forms such as authme:unreg), else null.
      */
-    private static String unregisterCommand(String message) {
+    private static String unregisterPassword(String message) {
         if (message == null) return null;
         String command = message.startsWith("/") ? message.substring(1) : message;
         command = command.trim();
@@ -755,23 +1137,11 @@ public class AuthMe implements Listener {
             name = name.substring(colon + 1);
         }
         if (!name.equals("unreg") && !name.equals("unregister")) return null;
-        String args = space < 0 ? "" : command.substring(space);
+        String args = space < 0 ? "" : command.substring(space).trim();
         // AuthMe's command needs the password argument; without it AuthMe
         // only shows the usage message, so don't send a code for that.
-        if (args.isBlank()) return null;
-        return name + args;
-    }
-
-    public boolean isUnregisterReplay(UUID uuid) {
-        return uuid != null && unregisterReplay.contains(uuid);
-    }
-
-    public void beginUnregisterReplay(UUID uuid) {
-        if (uuid != null) unregisterReplay.add(uuid);
-    }
-
-    public void endUnregisterReplay(UUID uuid) {
-        if (uuid != null) unregisterReplay.remove(uuid);
+        if (args.isEmpty()) return null;
+        return args;
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -791,6 +1161,7 @@ public class AuthMe implements Listener {
         Unregister.clearSession(uuid);
         com.authmebia.dialog.shared.InventoryAuthInput.clearSession(uuid);
         pendingEmail.remove(uuid);
+        pendingEmailVerified.remove(uuid);
         registeredThisSession.remove(uuid);
         unregisteredAtJoin.add(uuid);
         pendingRegistrationNotify.remove(uuid);
@@ -803,10 +1174,14 @@ public class AuthMe implements Listener {
         loginTimeoutGenerations.merge(uuid, 1L, Long::sum);
         plugin.recoverStore().clear(uuid);
         Dialoglib.clearEscapeGuard(uuid);
+        plugin.authNotices().clear(player);
         runOnPlayer(player, () -> {
             if (!player.isOnline() || isAuthenticated(player)) return;
-            if (!plugin.cfg().dialogEnabled() || plugin.biaList().isBypassed(uuid)) return;
             closeDialog(player);
+            if (!plugin.cfg().dialogEnabled() || plugin.biaList().isBypassed(uuid)) {
+                showAuthNotice(player, resolveEffectiveCfg(uuid), true);
+                return;
+            }
             showPostJoinAuth(player);
         });
     }
@@ -938,6 +1313,17 @@ public class AuthMe implements Listener {
         plugin.scheduler().runDelayedAsyncSeconds(task, seconds);
     }
 
+    /**
+     * How long a pre-join name claim stays valid. Derived from the login
+     * timeout so a claim can never outlive the flow that created it, with a
+     * one-minute grace period for the configuration-to-play hand-off.
+     */
+    private long prejoinClaimTtlMillis() {
+        int seconds = plugin.cfg().loginTimeoutSeconds();
+        if (seconds <= 0) seconds = 300;
+        return (seconds + 60L) * 1000L;
+    }
+
     private void startPostSpawnTimeout(Player player) {
         int configured = plugin.cfg().loginTimeoutSeconds();
         boolean kick = configured != 0;
@@ -970,10 +1356,10 @@ public class AuthMe implements Listener {
         EmailVerify.clearEmailSession(uuid);
         Unregister.clearSession(uuid);
         pendingEmail.remove(uuid);
+        pendingEmailVerified.remove(uuid);
         firstJoinSessions.remove(uuid);
         firstRegistrationDone.remove(uuid);
         registrationFirstJoin.remove(uuid);
-        unregisterReplay.remove(uuid);
         registeredThisSession.remove(uuid);
         unregisteredAtJoin.remove(uuid);
         pendingRegistrationNotify.remove(uuid);
@@ -998,6 +1384,24 @@ public class AuthMe implements Listener {
         String name = event.getPlayerName();
         if (name != null) {
             prejoinClaims.releaseIfStale(name);
+            discardStaleAuthentication(name);
+        }
+    }
+
+    /**
+     * Drops any authentication AuthMe cached for this name.
+     *
+     * <p>{@code PlayerCache} is keyed by name, so an entry left behind by a
+     * previous connection would make a freshly joined connection look logged in
+     * (see {@link #isSessionAuthenticated}). Upstream AuthMe fixes the same bug
+     * in {@code PlayerListener#onAsyncPlayerPreLoginEventLowest}; on the versions
+     * this plugin supports the fix is not always present, so clear it here.</p>
+     */
+    private void discardStaleAuthentication(String name) {
+        if (pcRemovePlayer == null || playerCache == null || name == null) return;
+        try {
+            pcRemovePlayer.invoke(playerCache, name.toLowerCase(java.util.Locale.ROOT));
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1005,6 +1409,14 @@ public class AuthMe implements Listener {
         PrejoinClaim.Session session = prejoinClaims.session(connection);
         if (session != null) {
             session.setEmail(email);
+        }
+    }
+
+    /** Records that this connection's registration email code was accepted. */
+    public void storePreJoinEmailVerified(PlayerConfigurationConnection connection) {
+        PrejoinClaim.Session session = prejoinClaims.session(connection);
+        if (session != null) {
+            session.setEmailVerified(true);
         }
     }
 
@@ -1033,6 +1445,11 @@ public class AuthMe implements Listener {
         }
         future.thenAccept(ok -> {
             if (!ok) return;
+            // Registration can end here: when forceRegister's LoginEvent does not
+            // arrive in time, doForceRegister retries with forceLogin. The address
+            // collected during registration must still be stored, otherwise the
+            // player is asked for it again.
+            persistPendingEmail(player);
             runOnPlayer(player, () -> {
                 clearBlindEffect(player);
                 closeDialog(player);
@@ -1073,10 +1490,50 @@ public class AuthMe implements Listener {
         catch (Exception e) { return false; }
     }
 
-    public void changePassword(String name, String newPassword) {
-        try { changePassword.invoke(api, name, newPassword); }
-        catch (Exception e) {
+    /**
+     * Same as {@link #checkPassword(String, String)}, but distinguishes "the
+     * password is wrong" from "the check could not be performed at all".
+     *
+     * <p>The boolean variant returns {@code false} when the reflection call
+     * fails, which is fine for a login dialog (deny) but wrong for a caller
+     * that has already done something irreversible for a right password.
+     * {@code /unreg} uses this one so a missing AuthMe API does not turn a
+     * correct password into "Wrong password".</p>
+     *
+     * @return {@code TRUE}/{@code FALSE} for a real answer, {@code null} when
+     *         the check is unavailable
+     */
+    public Boolean verifyPassword(String name, String password) {
+        if (checkPassword == null || api == null || name == null || password == null) return null;
+        try {
+            return (boolean) checkPassword.invoke(api, name, password);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Sets a new password, applying AuthMe's password rules first.
+     *
+     * <p>{@code AuthMeApi#changePassword} goes through
+     * {@code performPasswordChangeAsAdmin}, which never validates. The dialog
+     * flows are the only place a player picks a password outside AuthMe's own
+     * commands, so the check has to happen here.</p>
+     *
+     * @return false when the password was rejected by AuthMe's rules
+     */
+    public boolean changePassword(String name, String newPassword) {
+        if (validatePasswordFor(name, newPassword) != null) {
+            plugin.getLogger().info("Rejected password change for " + name
+                    + ": it does not satisfy AuthMe's password rules");
+            return false;
+        }
+        try {
+            changePassword.invoke(api, name, newPassword);
+            return true;
+        } catch (Exception e) {
             plugin.getLogger().warning("changePassword failed for " + name + ": " + e.getMessage());
+            return false;
         }
     }
 
@@ -1096,8 +1553,11 @@ public class AuthMe implements Listener {
     /**
      * Same limit as AuthMe AsyncRegister.isPlayerIpAllowedToRegister.
      * Returns the kick reason when the limit is exceeded, else null.
+     *
+     * <p>Fails closed: when the account list cannot be read at all the
+     * registration is refused instead of silently skipping the limit.</p>
      */
-    public String checkMaxRegistrationPerIp(String name, String ip,
+    public net.kyori.adventure.text.Component checkMaxRegistrationPerIp(String name, String ip,
             org.bukkit.entity.Player playerOrNullForPermission) {
         ensureAuthMeConfigFresh();
         int max = cachedMaxRegPerIp;
@@ -1108,9 +1568,14 @@ public class AuthMe implements Listener {
             return null;
         }
         java.util.List<String> other = getAuthsByIp(ip);
+        if (other == null) {
+            plugin.getLogger().severe("Cannot read the accounts registered from " + ip
+                    + ", so AuthMe's maxRegPerIp limit cannot be enforced. Refusing the registration.");
+            return plugin.lang().disconnectRegistrationUnavailable(ip);
+        }
         if (other.size() >= max) {
             return plugin.lang().disconnectMaxRegistrationExceeded(ip, max, other.size(),
-                    String.join(", ", other)).toString();
+                    String.join(", ", other));
         }
         return null;
     }
@@ -1125,9 +1590,13 @@ public class AuthMe implements Listener {
         }
     }
 
+    /**
+     * @return the accounts registered from {@code ip}, or {@code null} when the
+     *         list cannot be read (callers must fail closed)
+     */
     private java.util.List<String> getAuthsByIp(String ip) {
         if (dataSource == null || dsGetAllAuthsByIp == null || ip == null) {
-            return java.util.List.of();
+            return null;
         }
         try {
             Object result = dsGetAllAuthsByIp.invoke(dataSource, ip);
@@ -1136,10 +1605,10 @@ public class AuthMe implements Listener {
                 java.util.List<String> typed = (java.util.List<String>) list;
                 return typed == null ? java.util.List.of() : typed;
             }
-            return java.util.List.of();
+            return null;
         } catch (Exception e) {
             plugin.getLogger().warning("getAllAuthsByIp failed for " + ip + ": " + e.getMessage());
-            return java.util.List.of();
+            return null;
         }
     }
 
@@ -1153,19 +1622,29 @@ public class AuthMe implements Listener {
     }
 
     public void registerAndLoginNumeric(Player player, String code) {
-        String kick = checkMaxRegistrationPerIp(player.getName(), Util.ipOf(player), player);
+        net.kyori.adventure.text.Component kick =
+                checkMaxRegistrationPerIp(player.getName(), Util.ipOf(player), player);
         if (kick != null) {
-            player.kick(net.kyori.adventure.text.Component.text(kick));
+            player.kick(kick);
             return;
         }
-        if (!registerPlayerNoValidation(player.getName(), code)) {
+        String weak = validatePasswordFor(player.getName(), code);
+        if (weak != null) {
+            plugin.getLogger().warning("Rejected numeric registration for " + player.getName()
+                    + ": " + weak);
+            player.kick(net.kyori.adventure.text.Component.text(weak));
             return;
         }
-        runLater(player, () -> doForceLogin(player, true), 1L);
+        runLater(player, () -> doForceRegister(player, code), 1L);
     }
 
     public boolean isPremiumSkip(UUID connectingUuid, String name) {
         if (!cachedPremiumEnabled || dataSource == null || dsGetAuth == null || name == null) {
+            return false;
+        }
+        if (authIsPremium == null || authGetPremiumUuid == null) {
+            // AuthMe predates the premium API; treat as "no premium skip"
+            // rather than letting the reflection failure disable anything else.
             return false;
         }
         if (connectingUuid == null || connectingUuid.version() != 4) {
@@ -1233,6 +1712,28 @@ public class AuthMe implements Listener {
     public boolean isSessionEligibleByLastLogin(String name, String ip) {
         ensureAuthMeConfigFresh();
         if (!cachedSessionsEnabled || name == null || ip == null) return false;
+
+        // Ask AuthMe first. This is the same side-effect-free call AuthMe's own
+        // pre-join flow uses (PaperDialogFlowListener#shouldSkipDialogs ->
+        // SessionService#hasValidSession), so the session skip matches AuthMe's
+        // own dialog skip exactly, including the IP-change and timeout branches.
+        // It is deliberately not gated on the client IP being public: AuthMe
+        // itself does not gate it, and doing so here meant sessions never
+        // resumed on localhost, LAN or any proxy that forwards a private
+        // address, which made the dialog reappear on every join.
+        if (sessionHasValid != null && sessionService != null) {
+            try {
+                return (boolean) sessionHasValid.invoke(sessionService, name, ip);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // Fallback used only when AuthMe's own check could not be reached. Here
+        // the comparison is a bare IP match with no cancellable RestoreSessionEvent
+        // and no proxy forwarding knowledge, so a loopback/private address (a
+        // proxy in front, where every player shares one IP) is refused rather
+        // than letting anyone reuse another player's session.
+        if (isPrivateOrLoopback(ip)) return false;
         if (getLastIp == null || getLastLoginTime == null) return false;
         if (dataSource == null || dsHasSession == null) return false;
         String account = name.toLowerCase(java.util.Locale.ROOT);
@@ -1251,6 +1752,22 @@ public class AuthMe implements Listener {
             return age >= 0 && age <= maxAge;
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /**
+     * True for loopback, link-local and RFC1918 addresses. Behind a proxy every
+     * player resolves to one of these, so IP-based session matching would let
+     * anyone reuse another player's session.
+     */
+    static boolean isPrivateOrLoopback(String ip) {
+        if (ip == null || ip.isBlank()) return true;
+        try {
+            java.net.InetAddress addr = java.net.InetAddress.getByName(ip);
+            return addr.isLoopbackAddress() || addr.isAnyLocalAddress()
+                    || addr.isLinkLocalAddress() || addr.isSiteLocalAddress();
+        } catch (Exception e) {
+            return true;
         }
     }
     public boolean isSessionAuthenticated(String name) {
@@ -1337,9 +1854,16 @@ public class AuthMe implements Listener {
         }
     }
     public void registerAndLogin(Player player, String password) {
-        String kick = checkMaxRegistrationPerIp(player.getName(), Util.ipOf(player), player);
+        net.kyori.adventure.text.Component kick =
+                checkMaxRegistrationPerIp(player.getName(), Util.ipOf(player), player);
         if (kick != null) {
-            player.kick(net.kyori.adventure.text.Component.text(kick));
+            player.kick(kick);
+            return;
+        }
+        String weak = validatePasswordFor(player.getName(), password);
+        if (weak != null) {
+            plugin.getLogger().warning("Rejected registration for " + player.getName() + ": " + weak);
+            player.kick(net.kyori.adventure.text.Component.text(weak));
             return;
         }
         runLater(player, () -> doForceRegister(player, password), 1L);
@@ -1375,16 +1899,33 @@ public class AuthMe implements Listener {
             closeDialog(player);
             showPostJoinScreens(player);
         });
-        String email = pendingEmail.remove(player.getUniqueId());
-        if (email != null) {
-            runAsync(() -> {
-                if (!storeEmail(player.getName(), email)) {
-                    plugin.getLogger().warning("Registration succeeded for " + player.getName()
-                            + " but the no-verify email could not be persisted");
-                }
-            });
-        }
+        persistPendingEmail(player);
         notifyRegistration(player);
+    }
+
+    /**
+     * Stores the email collected during registration once, and marks the session
+     * verified when the address was proven with a code. This runs after the
+     * account exists, so both the normal finishRegisterLogin path and the
+     * forceLogin fallback in doForceRegister leave AuthMe in the same state
+     * /email code does: address stored, no second code requested.
+     */
+    private void persistPendingEmail(Player player) {
+        UUID uuid = player.getUniqueId();
+        String email = pendingEmail.remove(uuid);
+        boolean verified = pendingEmailVerified.remove(uuid);
+        if (email == null) {
+            if (verified) markVerified(player.getName());
+            return;
+        }
+        runAsync(() -> {
+            if (!storeEmail(player.getName(), email)) {
+                plugin.getLogger().warning("Registration succeeded for " + player.getName()
+                        + " but the registration email could not be persisted");
+                return;
+            }
+            if (verified) markVerified(player.getName());
+        });
     }
     private void clearBlindEffect(Player player) {
         if (!cachedBlindEffectEnabled) return;
@@ -1401,14 +1942,45 @@ public class AuthMe implements Listener {
     }
 
     public boolean hasTotpEnabled(String name) {
-        if (totpAuthenticator == null || dataSource == null || dsGetAuth == null || authGetTotpKey == null) return false;
+        return totpStatus(name) == TotpStatus.ENABLED;
+    }
+
+    /**
+     * Whether the 2FA gate must run for this account after a correct password.
+     *
+     * <p>This is deliberately independent of {@code totp_2fa.enabled}: that key
+     * only controls Bia's dialog styling. An account with a TOTP key must never
+     * be logged in by {@code forceLogin()} without the code having been
+     * verified, because {@code forceLogin()} skips AuthMe's own TOTP check
+     * entirely.</p>
+     */
+    public boolean mustPromptTotp(String name) {
+        TotpStatus status = totpStatus(name);
+        if (status == TotpStatus.ENABLED) return true;
+        if (status == TotpStatus.DISABLED) return false;
+        // Lookup failed. When AuthMe has no TOTP support at all nothing can be
+        // enforced (a startup warning already covers that); otherwise fail
+        // closed rather than letting the login through unchecked.
+        return totpBackendAvailable();
+    }
+
+    /** Result of looking up whether an account has a TOTP key. */
+    public enum TotpStatus { ENABLED, DISABLED, UNKNOWN }
+
+    /**
+     * Reads the account's TOTP key. {@link TotpStatus#UNKNOWN} means the
+     * lookup itself failed, which must never be treated as "no 2FA".
+     */
+    public TotpStatus totpStatus(String name) {
+        if (dataSource == null || dsGetAuth == null || authGetTotpKey == null) return TotpStatus.UNKNOWN;
+        if (name == null) return TotpStatus.UNKNOWN;
         try {
             Object auth = dsGetAuth.invoke(dataSource, name.toLowerCase(java.util.Locale.ROOT));
-            if (auth == null) return false;
+            if (auth == null) return TotpStatus.UNKNOWN;
             String totpKey = (String) authGetTotpKey.invoke(auth);
-            return totpKey != null && !totpKey.isEmpty();
+            return totpKey != null && !totpKey.isEmpty() ? TotpStatus.ENABLED : TotpStatus.DISABLED;
         } catch (Exception e) {
-            return false;
+            return TotpStatus.UNKNOWN;
         }
     }
     public boolean checkTotpCode(String name, String code) {

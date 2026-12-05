@@ -180,9 +180,9 @@ public final class Settings {
             try {
                 String updated = session.snapshot.text();
                 for (Map.Entry<String, String> entry : changes.entrySet()) {
-                    updated = session.configFile.setScalar(updated, entry.getKey(), entry.getValue());
+                    updated = session.configFile.setTypedScalar(updated, entry.getKey(), entry.getValue());
                 }
-                session.configFile.writeAtomic(updated, session.snapshot.hash());
+                session.configFile.writeAtomic(updated, session.snapshot.hash(), true);
                 Util.runOnMain(player, () -> {
                     try {
                         if (!player.isOnline()) return;
@@ -235,13 +235,17 @@ public final class Settings {
                             "Session auto-login", "settings.hover_session_autologin",
                             "Skips the dialog when AuthMe would accept the player's existing session.",
                             values.sessionAutologin()),
+                    bool(plugin, "fastlogin", "settings.label_fastlogin",
+                            "Delegate to FastLogin", "settings.hover_fastlogin",
+                            "Lets FastLogin or FastLoginPlus verify premium and Bedrock players. Requires one of them installed.",
+                            values.fastlogin()),
                     bool(plugin, "premium_autologin", "settings.label_premium_autologin",
                             "Premium auto-login", "settings.hover_premium_autologin",
-                            "Skips the dialog for a premium UUID that matches the stored account.",
+                            "Skips the dialog for a premium UUID that matches the stored account. Ignored when FastLogin delegation is on.",
                             values.premiumAutologin()),
                     bool(plugin, "bedrock_autologin", "settings.label_bedrock_autologin",
                             "Bedrock auto-login", "settings.hover_bedrock_autologin",
-                            "Skips the dialog for Bedrock players. Requires Floodgate.",
+                            "Skips the dialog for Bedrock players. Requires Floodgate. Ignored when FastLogin delegation is on.",
                             values.bedrockAutologin()),
                     choice(plugin, "bedrock_mode", "settings.label_bedrock_mode",
                             "Bedrock trust mode", "settings.hover_bedrock_mode",
@@ -264,6 +268,14 @@ public final class Settings {
                             "Email verification", "settings.hover_email",
                             "Requires email verification after registration when AuthMe email is configured.",
                             values.email()),
+                    bool(plugin, "email_no_verify", "settings.label_email_no_verify",
+                            "Ask email without verifying", "settings.hover_email_no_verify",
+                            "Collects an email at registration and stores it already verified, so the player never has to enter a code.",
+                            values.emailNoVerify()),
+                    bool(plugin, "unregister_verify", "settings.label_unregister_verify",
+                            "Email code for /unreg", "settings.hover_unregister_verify",
+                            "Replaces AuthMe's chat-based unregister code with a dialog. Needs AuthMe email settings.",
+                            values.unregisterVerify()),
                     bool(plugin, "login_timeout", "settings.label_login_timeout",
                             "Login timeout", "settings.hover_login_timeout",
                             "Kicks players who do not authenticate within the configured time.",
@@ -276,11 +288,23 @@ public final class Settings {
                             "Login attempt limit", "settings.hover_login_attempts",
                             "Limits wrong password attempts per login.",
                             values.loginAttempts()),
+                    bool(plugin, "ip_ban", "settings.label_ip_ban",
+                            "Temporary IP ban", "settings.hover_ip_ban",
+                            "Temporarily bans an IP after repeated wrong passwords or codes from that address.",
+                            values.ipBan()),
                     bool(plugin, "captcha", "settings.label_captcha",
                             "Captcha", "settings.hover_captcha",
                             "Shows the AuthMeBia captcha before registration or login.",
                             values.captcha()));
             case APPEARANCE -> List.of(
+                    bool(plugin, "register_notice", "settings.label_register_notice",
+                            "Register reminder title", "settings.hover_register_notice",
+                            "Shows an on-screen title while the player still has to register, even with dialogs off.",
+                            values.registerNotice()),
+                    bool(plugin, "login_notice", "settings.label_login_notice",
+                            "Login reminder title", "settings.hover_login_notice",
+                            "Shows an on-screen title while the player still has to log in, even with dialogs off.",
+                            values.loginNotice()),
                     bool(plugin, "links", "settings.label_links",
                             "Link buttons", "settings.hover_links",
                             "Shows the configured link buttons in the login and register dialogs.",
@@ -332,6 +356,10 @@ public final class Settings {
         if (session != null && session != values.sessionAutologin()) {
             changes.put("auto.session_autologin", session.toString());
         }
+        Boolean fastlogin = response.getBoolean("fastlogin");
+        if (fastlogin != null && fastlogin != values.fastlogin()) {
+            changes.put("auto.fastlogin", fastlogin.toString());
+        }
         Boolean premium = response.getBoolean("premium_autologin");
         if (premium != null && premium != values.premiumAutologin()) {
             changes.put("auto.premium_autologin", premium.toString());
@@ -350,10 +378,19 @@ public final class Settings {
         addBool(response, changes, "premium_reset", "premium.enabled", values.premiumResetEnabled());
         addBool(response, changes, "totp_2fa", "totp_2fa.enabled", values.totp2fa());
         addBool(response, changes, "email", "email.enabled", values.email());
+        addBool(response, changes, "email_no_verify",
+                "dialog.register.email_add_nonverify", values.emailNoVerify());
+        addBool(response, changes, "unregister_verify",
+                "email.unregister_verify", values.unregisterVerify());
         addBool(response, changes, "login_timeout", "login_timeout.enabled", values.loginTimeout());
-        addBool(response, changes, "otp_attempts", "otp_attempts.enabled", values.otpAttempts());
-        addBool(response, changes, "login_attempts", "login_attempts.enabled", values.loginAttempts());
+        addBool(response, changes, "otp_attempts", "attempts.otp.enabled", values.otpAttempts());
+        addBool(response, changes, "login_attempts", "attempts.login.enabled", values.loginAttempts());
+        addBool(response, changes, "ip_ban", "ip_ban.enabled", values.ipBan());
         addBool(response, changes, "captcha", "captcha.enabled", values.captcha());
+        addBool(response, changes, "register_notice",
+                "dialog.register.notice.enabled", values.registerNotice());
+        addBool(response, changes, "login_notice",
+                "dialog.login.notice.enabled", values.loginNotice());
         addBool(response, changes, "links", "links.enabled", values.links());
         String links = choiceValue(response, "links_position", "grouped", "separated");
         if (links != null) {
@@ -377,7 +414,7 @@ public final class Settings {
     private static Values readValues(AuthMeBia plugin, Session session) throws Exception {
         String text = session.snapshot.text();
         for (Map.Entry<String, String> entry : session.changes.entrySet()) {
-            text = session.configFile.setScalar(text, entry.getKey(), entry.getValue());
+            text = session.configFile.setTypedScalar(text, entry.getKey(), entry.getValue());
         }
         YamlConfiguration yaml = new YamlConfiguration();
         yaml.loadFromString(text);
@@ -388,16 +425,22 @@ public final class Settings {
         return new Values(
                 view.dialogPreSpawn(),
                 view.sessionAutologinEnabled(),
-                view.premiumAutologinEnabled(),
-                view.bedrockAutologinEnabled(),
+                view.fastloginConfigured(),
+                view.premiumAutologinConfigured(),
+                view.bedrockAutologinConfigured(),
                 view.bedrockAutoLoginMode() == com.authmebia.cfg.BedrockCfg.AutoLoginMode.GEYSER,
                 view.premiumResetEnabled(),
                 view.totp2faEnabled(),
                 view.emailEnabled(),
+                view.registerEmailAddNonVerify(),
+                view.emailUnregisterVerify(),
                 view.loginTimeoutEnabled(),
                 view.otpAttemptsEnabled(),
                 view.loginAttemptsEnabled(),
+                view.ipBanEnabled(),
                 view.captchaEnabled(),
+                view.registerNoticeEnabled(),
+                view.loginNoticeEnabled(),
                 view.linksEnabled(),
                 view.linksLayout() == com.authmebia.dialog.shared.LinkButton.Layout.SEPARATED,
                 view.welcomeImageEnabled(),
@@ -543,11 +586,15 @@ public final class Settings {
         }
     }
 
-    private record Values(boolean preSpawn, boolean sessionAutologin, boolean premiumAutologin,
+    private record Values(boolean preSpawn, boolean sessionAutologin, boolean fastlogin,
+                          boolean premiumAutologin,
                           boolean bedrockAutologin, boolean bedrockGeyser, boolean premiumResetEnabled,
                           boolean totp2fa,
-                          boolean email, boolean loginTimeout, boolean otpAttempts,
-                          boolean loginAttempts, boolean captcha, boolean links, boolean linksSeparated,
+                          boolean email, boolean emailNoVerify, boolean unregisterVerify,
+                          boolean loginTimeout, boolean otpAttempts,
+                          boolean loginAttempts, boolean ipBan, boolean captcha,
+                          boolean registerNotice, boolean loginNotice,
+                          boolean links, boolean linksSeparated,
                           boolean welcomeImage, boolean discord, boolean rule,
                           com.authmebia.dialog.Mode authMode, boolean forgot) {}
 }

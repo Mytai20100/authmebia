@@ -60,7 +60,7 @@ public final class Scheduler {
             plugin.getServer().getAsyncScheduler().runDelayed(plugin, t -> task.run(), timeoutMs, TimeUnit.MILLISECONDS);
         } else {
             long ticks = Math.max(1L, timeoutMs / 50L);
-            plugin.getServer().getScheduler().runTaskLater(plugin, task, ticks);
+            plugin.getServer().getScheduler().runTaskLaterAsynchronously(plugin, task, ticks);
         }
     }
 

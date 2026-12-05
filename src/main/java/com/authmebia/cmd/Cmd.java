@@ -34,17 +34,18 @@ public class Cmd {
         commands.register(
             Commands.literal("authmebia")
                 .then(Commands.literal("reload")
-                    .requires(source -> source.getSender().isOp())
+                    .requires(source -> source.getSender().hasPermission("bia.admin.reload"))
                     .executes(ctx -> { Reload.execute(ctx.getSource().getSender(), plugin); return Command.SINGLE_SUCCESS; }))
                 .then(Commands.literal("rl")
-                    .requires(source -> source.getSender().isOp())
+                    .requires(source -> source.getSender().hasPermission("bia.admin.reload"))
                     .executes(ctx -> { Reload.execute(ctx.getSource().getSender(), plugin); return Command.SINGLE_SUCCESS; }))
                 .then(Commands.literal("help")
                     .executes(ctx -> { Help.execute(ctx.getSource().getSender()); return Command.SINGLE_SUCCESS; }))
                 .then(Commands.literal("info")
                     .executes(ctx -> { Info.execute(ctx.getSource().getSender(), plugin); return Command.SINGLE_SUCCESS; }))
                 .then(Commands.literal("add")
-                    .requires(source -> source.getSender().hasPermission("authmebia.bypass"))
+                    .requires(source -> source.getSender().isOp()
+                            || source.getSender().hasPermission("authmebia.bypass"))
                     .then(Commands.argument("player", StringArgumentType.word())
                         .suggests((ctx, builder) -> {
                             ctx.getSource().getSender().getServer().getOnlinePlayers()
@@ -64,7 +65,8 @@ public class Cmd {
                             return Command.SINGLE_SUCCESS;
                         })))
                 .then(Commands.literal("rm")
-                    .requires(source -> source.getSender().hasPermission("authmebia.bypass"))
+                    .requires(source -> source.getSender().isOp()
+                            || source.getSender().hasPermission("authmebia.bypass"))
                     .then(Commands.argument("player", StringArgumentType.word())
                         .suggests((ctx, builder) -> {
                             ctx.getSource().getSender().getServer().getOnlinePlayers()
@@ -83,7 +85,8 @@ public class Cmd {
                             return Command.SINGLE_SUCCESS;
                         })))
                 .then(Commands.literal("recover")
-                    .requires(source -> source.getSender().hasPermission("bia.admin.recover"))
+                    .requires(source -> source.getSender().hasPermission("bia.admin.recover")
+                            || source.getSender().isOp())
                     .then(Commands.argument("player", StringArgumentType.word())
                         .suggests((ctx, builder) -> {
                             ctx.getSource().getSender().getServer().getOnlinePlayers()
@@ -103,7 +106,7 @@ public class Cmd {
                             return Command.SINGLE_SUCCESS;
                         })))
                 .then(Commands.literal("debug")
-                    .requires(source -> source.getSender().isOp())
+                    .requires(source -> source.getSender().hasPermission("bia.admin.debug"))
                     .then(Commands.argument("feature", StringArgumentType.word())
                         .suggests((ctx, builder) -> {
                             for (String f : new String[]{"captcha", "email", "register", "login", "recover", "rule", "discord"})
@@ -131,7 +134,7 @@ public class Cmd {
                                 return Command.SINGLE_SUCCESS;
                             }))))
                 .then(Commands.literal("notifier")
-                    .requires(source -> source.getSender().isOp())
+                    .requires(source -> source.getSender().hasPermission("bia.admin.notifier"))
                     .then(Commands.argument("toast", StringArgumentType.word())
                         .suggests((ctx, builder) -> {
                             plugin.cfg().toasts().forEach(t -> builder.suggest(t.name()));
@@ -200,7 +203,7 @@ public class Cmd {
                                         return Command.SINGLE_SUCCESS;
                                     }))))))
                 .then(Commands.literal("screen")
-                    .requires(source -> source.getSender().isOp())
+                    .requires(source -> source.getSender().hasPermission("bia.admin.screen"))
                     .then(Commands.literal("reset")
                         .then(Commands.argument("player", StringArgumentType.word())
                             .suggests((ctx, builder) -> {

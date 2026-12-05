@@ -92,6 +92,23 @@ if that is unavailable, the field is hidden and a warning is logged at startup.
 
 ---
 
+## Email Verification And Session State
+
+When a player really verifies a code during registration (`email.enabled: true`),
+the address is stored on the AuthMe account and the player is also marked as
+verified in AuthMe's own `VerificationCodeManager` — the same state `/email code`
+sets. As a result `/unreg`, `/changepassword` and `/email` do not ask for a
+second code in the same session.
+
+The same applies to the in-game (post-spawn) register dialog, and to the case
+where registration finishes through `forceLogin` because AuthMe's `LoginEvent`
+did not arrive in time. The address is persisted once, in both paths.
+
+AuthMe clears this state on quit, so the next session starts unverified again,
+exactly like AuthMe's own behaviour.
+
+---
+
 ## Password Recovery ("Forgot Password?")
 
 In addition to admin-forced recovery (`/bia recover`), players can reset their
@@ -171,16 +188,25 @@ email:
 ### Flow
 
 1. The player runs `/unreg <password>` or `/unregister <password>`.
-2. If AuthMe would require a verification code, AuthMeBia cancels the command,
-   sends a numeric code to the account's stored email, and shows the same
-   verify dialog used by forgot password and registration email verification.
-3. The player enters the code. Resend uses `email.resend_cooldown`, and the
-   wrong-code/attempt limits use `email.wrong_code_error`, `otp_attempts.*`
+2. If AuthMe would require a verification code, AuthMeBia cancels the command
+   and checks the password itself with `AuthMeApi#checkPassword` (on the async
+   scheduler, so bcrypt/argon never runs on the server thread). A wrong
+   password is reported with `message.wrong_password` and no code is sent.
+   AuthMe's own `/unreg` mails the code *before* it reaches its password check,
+   so this ordering is deliberate: without it a wrong password would still
+   consume an email and the dialog could no longer tell the player why.
+3. When the password is correct the verify dialog is shown first, and only then
+   is the numeric code mailed to the account's stored email. If the client
+   cannot render dialogs, or the mail cannot be sent, the form is closed and
+   `email.send_failed_message` is shown, so no code is left in the inbox that
+   the player has no way to enter.
+4. The player enters the code. Resend uses `email.resend_cooldown`, and the
+   wrong-code/attempt limits use `email.wrong_code_error`, `attempts.*`
    and the IP guard.
-4. After the code is correct, AuthMeBia marks the session as verified and
-   replays the original command. AuthMe then performs its normal password
-   check and removes the account. This keeps AuthMe's password confirmation
-   intact — the dialog replaces only the email-code step.
+5. After the code is correct, AuthMeBia marks the session as verified and
+   removes the account with `forceUnregister`. The original command is never
+   replayed, so the password does not travel the command pipeline (listeners,
+   command logs, social-spy) and AuthMe does not ask for a second code.
 
 The Cancel button uses `email.cancel_button`. The dialog is skipped for
 players without an email, players without AuthMe's verification permission,
@@ -240,13 +266,64 @@ context tied to a spawned entity.
 
 ---
 
+## Auto-Login And FastLogin Delegation
+
+`auto` controls which connections skip the register/login dialog because their
+identity was verified some other way.
+
+| Key | Default | Effect |
+|-----|---------|--------|
+| `session_autologin` | `true` | Skips the dialog when AuthMe's own session feature would accept the connection |
+| `premium_autologin` | `false` | Skips the dialog when the connecting premium UUID matches the one stored on the account |
+| `bedrock_autologin` | `false` | Skips the dialog for Bedrock players; `bedrock_mode` picks how far that trust goes (`link` or `geyser`) |
+| `fastlogin` | `false` | Delegates premium and Bedrock verification to FastLogin or FastLoginPlus |
+
+### FastLogin / FastLoginPlus delegation
+
+If you would rather trust a dedicated, widely audited plugin for premium and
+Bedrock verification, install
+[FastLogin](https://github.com/games647/FastLogin) (or its fork
+[FastLoginPlus](https://github.com/Hayston1001/FastLoginPlus)) and set:
+
+```yaml
+auto:
+  fastlogin: true
+```
+
+With that on:
+
+- `premium_autologin`, `bedrock_autologin` and `bedrock_mode` are ignored, so
+  the two paths can never disagree and nothing is verified twice.
+- AuthMeBia shows no pre-join dialog at all. FastLogin can only act after the
+  player has joined (it calls AuthMe's `forceLogin`), so a pre-join dialog
+  would block every premium/Bedrock player before they could be verified.
+- After join, AuthMeBia waits about two seconds for AuthMe to report a login.
+  If one arrives the dialog is skipped; if not (cracked player, FastLogin not
+  verifying this connection, or AuthMe refusing the login) the normal
+  post-join dialog is shown.
+- If neither plugin is installed the flag does nothing and a warning is logged
+  at startup, so a mistyped plugin name cannot silently turn auto-login off.
+
+AuthMeBia never calls into FastLogin directly: it only checks that one of the
+two plugins is enabled and then lets AuthMe's own login event drive the
+decision.
+
+---
+
 ## Brute-Force Protection
 
 Three independent settings protect against repeated wrong-password and
-wrong-code attempts. `login_attempts` and `otp_attempts` are enabled by
-default; `ip_ban` is opt-in (disabled by default).
+wrong-code attempts. They all live under `attempts`; `attempts.login` and
+`attempts.otp` are enabled by default, `ip_ban` is opt-in (disabled by
+default).
 
-### Login attempt limit (`login_attempts`)
+> Upgrading: `login_attempts`, `otp_attempts` and `email_attempts` were merged
+> into `attempts`. An existing `config.yml` is not rewritten, and `Cfg` still
+> reads the old keys when the new path is absent, so a server keeps its current
+> values. Once you edit a key through `/bia settings` (or regenerate the file)
+> the new path exists and wins; the stale old block can then be deleted.
+
+### Login attempt limit (`attempts.login`)
 
 Kicks the player after too many wrong passwords within a single login dialog
 session (the counter resets on each new connection). Enabled by default.
@@ -259,9 +336,9 @@ session (the counter resets on each new connection). Enabled by default.
 The kick uses the `disconnect.too_many_attempts` message from the active
 language file.
 
-### OTP / 2FA attempt limit (`otp_attempts`)
+### OTP / 2FA attempt limit (`attempts.otp`)
 
-Same idea as `login_attempts`, but for one-time codes: the 2FA (TOTP) prompt
+Same idea as `attempts.login`, but for one-time codes: the 2FA (TOTP) prompt
 shown after a correct password, the forgot-password email code, and the
 registration email code. Kicks the player after too many wrong codes within
 that session. Enabled by default.
@@ -271,7 +348,19 @@ that session. Enabled by default.
 | `enabled` | Master switch. Default: `true` |
 | `max_tries` | Number of wrong code attempts allowed before a kick (minimum 1) |
 
-Uses the same `disconnect.too_many_attempts` message as `login_attempts`.
+Uses the same `disconnect.too_many_attempts` message as `attempts.login`.
+
+### Email code escalation (`attempts.email`)
+
+The per-session limit for email codes is `attempts.email.max_tries`; the
+other keys decide what happens once that limit is exhausted.
+
+| Key | Description |
+|-----|-------------|
+| `max_tries` | Wrong codes allowed in one code dialog (1-20). Default: `5` |
+| `ban_after_offenses` | Exhausted sessions forgiven before an IP ban. Default: `3`, `0` disables |
+| `ban_durations_seconds` | Escalating ban durations. Default: `[1800, 7200, 43200, 172800]` |
+| `offense_reset_minutes` | How long an offense is remembered (1-10080). Default: `60` |
 
 ### IP ban (`ip_ban`)
 
@@ -560,6 +649,8 @@ the pre-spawn blocking phase.
 Tab completion is available for `<id>` (lists all configured screen IDs) and
 `<player>` (lists online players). The same tab completion applies to
 `/bia add <player>`, `/bia rm <player>`, and `/bia recover <player>`.
+Server operators always pass those checks, even when the permission node is not
+granted to them through a permissions plugin.
 `/bia screen reset` requires OP, same as `/bia screen`.
 
 ---
@@ -660,8 +751,8 @@ authenticate with AuthMe's own command `/login` and `/register`.
 
 | Command | Permission | Effect                                         |
 |---------|------------|------------------------------------------------|
-| `/bia add <player>` or `/authmebia add <player>` | `authmebia.bypass` | Adds the player to the bypass dialog list   |
-| `/bia rm <player>` or `/authmebia rm <player>` | `authmebia.bypass` | Removes the player from the bypass dialog list |
+| `/bia add <player>` or `/authmebia add <player>` | `authmebia.bypass` or OP | Adds the player to the bypass dialog list   |
+| `/bia rm <player>` or `/authmebia rm <player>` | `authmebia.bypass` or OP | Removes the player from the bypass dialog list |
 
 The target player must either be online right now, or have joined this
 server before (so the server already has their UUID cached). New players

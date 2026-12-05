@@ -1,8 +1,9 @@
 name: AuthMeBia
 description: An addons for authme reload that allows players have a expermental dialog login/register.
-version: '0.1.3'
+version: '0.1.4'
 folia-supported: true
 main: com.authmebia.AuthMeBia
+bootstrapper: com.authmebia.bootstrap.AuthMeBiaBootstrap
 loader: com.authmebia.loader.AuthMeBiaLoader
 api-version: '1.21'
 load: POSTWORLD
@@ -19,13 +20,22 @@ dependencies:
 
 permissions:
   authmebia.bypass:
-    description: Add or remove players from the dialog bypass list (/bia add, /bia rm)
+    description: Add or remove players from the dialog bypass list (/bia add, /bia rm). Server operators always have access.
     default: op
   bia.admin.recover:
-    description: Force a player's password reset on next login (/bia recover)
+    description: Force a player's password reset on next login (/bia recover). Server operators always have access.
     default: op
   bia.admin.debug:
     description: Simulate AuthMe API feature states in-game for testing (/bia debug)
+    default: op
+  bia.admin.reload:
+    description: Reload the AuthMeBia configuration (/bia reload, /bia rl)
+    default: op
+  bia.admin.notifier:
+    description: Send a configured toast to a player (/bia notifier)
+    default: op
+  bia.admin.screen:
+    description: Show or reset custom screens for players (/bia screen)
     default: op
   authmebia.look:
     description: Look up IP or player information (/bia look)
@@ -35,6 +45,9 @@ permissions:
     default: op
   authmebia.config:
     description: Edit config.yml in a dialog (/bia config)
+    default: op
+  authmebia.config.commands:
+    description: Allow /bia config to change custom_screens and custom_menus, which can run commands. Granting this is equivalent to console access.
     default: op
   authmebia.titles:
     description: Preview custom titles for online players (/bia titles)

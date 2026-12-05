@@ -110,11 +110,9 @@ public final class ToastListener implements Listener {
             var progress = player.getAdvancementProgress(advancement);
             var remaining = progress.getRemainingCriteria();
             if (remaining.isEmpty()) {
-                plugin.getLogger().warning("Toast '" + toast.name() + "' has no remaining criteria to award for "
-                        + player.getName() + " -- the advancement is already marked complete for this player "
-                        + "(likely a leftover from a previous test that didn't get revoked). The client only "
-                        + "shows a toast when criteria go from incomplete to complete, so nothing will appear. "
-                        + "Revoking now so the next attempt works.");
+                // A leftover award from an earlier run: the client only shows a
+                // toast when a criterion goes incomplete -> complete, so clear
+                // the old one and award again below.
                 for (String criterion : progress.getAwardedCriteria()) {
                     progress.revokeCriteria(criterion);
                 }
@@ -124,11 +122,6 @@ public final class ToastListener implements Listener {
             for (String criterion : remaining) {
                 progress.awardCriteria(criterion);
             }
-            plugin.getLogger().info("Toast '" + toast.name() + "' awarded " + remaining.size()
-                    + " criteria to " + player.getName() + " (key: " + advancement.getKey() + "). "
-                    + "If no toast appears on screen, the server-side award succeeded but the client did not "
-                    + "render it -- check that the player is not filtering advancement toasts and that the "
-                    + "resource pack / game settings allow them.");
 
             int seconds = overrideDelaySeconds != null ? overrideDelaySeconds : toast.delaySeconds();
             long delayTicks = Math.max(1L, seconds * 20L);

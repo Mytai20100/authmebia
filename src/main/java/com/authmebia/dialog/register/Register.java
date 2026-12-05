@@ -76,6 +76,11 @@ public final class Register {
                         error.set(lang.errorPasswordsMismatch());
                         return;
                     }
+                    String weak = authMe.validatePasswordFor(playerName, pass);
+                    if (weak != null) {
+                        error.set(weak);
+                        return;
+                    }
                     if (emailActive) {
                         String email = r.getText("email");
                         if (email == null || !Util.isValidEmail(email.trim())) {
@@ -174,7 +179,17 @@ public final class Register {
 
             await(latch);
             if (logout.get()) return false;
-            if (verified.get()) return true;
+            if (verified.get()) {
+                // The address is now proven. Remember that on this connection's
+                // pre-join session: the account does not exist yet, so AuthMe can
+                // only be told the session is verified after the registration
+                // completed and the address was stored (see
+                // AuthMe#persistPendingEmail). Marking it now would leave a
+                // verified name behind when the player never registers.
+                authMe.storePreJoinEmailVerified(conn);
+                AuthMeBia.get().emailAttemptGuard().clear(conn.getProfile().getId());
+                return true;
+            }
             if (resend.get()) {
                 int rem = (int) Math.max(0, cfg.emailResendCooldown() - (System.currentTimeMillis() - lastSent[0]) / 1000);
                 if (rem <= 0) {
@@ -240,6 +255,12 @@ public final class Register {
                                 }
                                 if (!pass.equals(confirm)) {
                                     lastError.set(lang.errorPasswordsMismatch());
+                                    showRegisterIngame(p, cfg, lang, authMe, lastError);
+                                    return;
+                                }
+                                String weak = authMe.validatePasswordFor(playerName, pass);
+                                if (weak != null) {
+                                    lastError.set(weak);
                                     showRegisterIngame(p, cfg, lang, authMe, lastError);
                                     return;
                                 }

@@ -12,7 +12,9 @@ disconnect:
   logout: "<gray>Vous avez été déconnecté du serveur."
   too_many_attempts: "<red>Trop de mots de passe erronés."
   ip_banned: "<red>Votre IP (<yellow>{player_ip}</yellow>) a été temporairement bannie en raison de trop d'échecs de connexion."
+  email_banned: "<red>Trop de codes e-mail erronés. Votre IP (<yellow>{player_ip}</yellow>) a été temporairement bannie."
   max_registration_exceeded: "<red>Vous avez dépassé le nombre maximum d'inscriptions ({count}/{max} {names}) pour votre connexion.</red>"
+  registration_unavailable: "<red>L'inscription est temporairement indisponible. Réessayez plus tard ou contactez un administrateur.</red>"
 
 # In-dialog inline error labels (appended to the input field label)
 error:
@@ -20,6 +22,7 @@ error:
   password_empty: "Le mot de passe ne peut pas être vide"
   passwords_mismatch: "Les mots de passe ne correspondent pas"
   captcha_incorrect: "Code incorrect"
+  password_too_weak: "Le mot de passe ne respecte pas les exigences du serveur"
 
 # In-game chat messages (shown to the player after they spawn)
 message:
@@ -96,6 +99,8 @@ settings:
   option_post_spawn: "<white>Après spawn</white>"
   label_session_autologin: "<white>Connexion auto par session</white>"
   hover_session_autologin: "<gray>Ignore le dialogue quand AuthMe accepterait la session existante.</gray>"
+  label_fastlogin: "<white>Déléguer à FastLogin</white>"
+  hover_fastlogin: "<gray>Laisse FastLogin ou FastLoginPlus vérifier les joueurs premium et Bedrock à la place de l'auto-connexion d'AuthMeBia. Nécessite l'un des deux.</gray>"
   label_premium_autologin: "<white>Connexion auto Premium</white>"
   hover_premium_autologin: "<gray>Ignore le dialogue pour un UUID premium correspondant au compte enregistré.</gray>"
   label_bedrock_autologin: "<white>Connexion auto Bedrock</white>"
@@ -110,6 +115,16 @@ settings:
   hover_totp_2fa: "<gray>Affiche le dialogue de code TOTP d'AuthMe après un mot de passe correct.</gray>"
   label_email: "<white>Vérification e-mail</white>"
   hover_email: "<gray>Exige la vérification e-mail après l'inscription quand l'e-mail AuthMe est configuré.</gray>"
+  label_email_no_verify: "<white>Demander l'e-mail sans vérifier</white>"
+  hover_email_no_verify: "<gray>Collecte un e-mail à l'inscription et l'enregistre déjà vérifié : le joueur n'a pas à saisir de code.</gray>"
+  label_unregister_verify: "<white>Code e-mail pour /unreg</white>"
+  hover_unregister_verify: "<gray>Remplace le code de désinscription par chat d'AuthMe par un dialogue. Nécessite l'e-mail AuthMe.</gray>"
+  label_ip_ban: "<white>Bannissement IP temporaire</white>"
+  hover_ip_ban: "<gray>Bannit temporairement une IP après plusieurs mauvais mots de passe ou codes depuis cette adresse.</gray>"
+  label_register_notice: "<white>Titre de rappel d'inscription</white>"
+  hover_register_notice: "<gray>Affiche un titre à l'écran tant que le joueur doit s'inscrire, même sans dialogue.</gray>"
+  label_login_notice: "<white>Titre de rappel de connexion</white>"
+  hover_login_notice: "<gray>Affiche un titre à l'écran tant que le joueur doit se connecter, même sans dialogue.</gray>"
   label_login_timeout: "<white>Délai de connexion</white>"
   hover_login_timeout: "<gray>Expulse les joueurs qui ne s'authentifient pas dans le délai configuré.</gray>"
   label_otp_attempts: "<white>Limite de tentatives OTP</white>"
@@ -160,8 +175,17 @@ config_editor:
   too_large: "<red>Le fichier ou la section est trop grand pour un dialogue. Choisissez une section plus petite.</red>"
   validation_error: "<red>Ligne {line} : {reason}</red>"
   section_validation_error: "<red>Ligne {section_line} de la section (ligne {file_line} du fichier) : {reason}</red>"
+  page_label: "<gray>Page {page}/{pages}</gray>"
+  path_label: "<gray>Édition : <white>{path}</white></gray>"
+  key_button: "<white>{key}</white>"
+  prev_page: "<white><- Précédent</white>"
+  next_page: "<white>Suivant -></white>"
+  up: "<white>Haut</white>"
+  edit_whole: "<white>Modifier toute la section</white>"
+  child_instructions: "<gray>Choisissez une clé à modifier, ou modifiez toute la section.</gray>"
   unknown_line: "inconnue"
   unknown_reason: "YAML invalide"
+  command_section_denied: "<red>Modifier custom_screens ou custom_menus nécessite la permission authmebia.config.commands.</red>"
 
 command:
   player_only: "<red>Cette commande doit être exécutée par un joueur.</red>"

@@ -12,7 +12,9 @@ disconnect:
   logout: "<gray>Вы были отключены от сервера."
   too_many_attempts: "<red>Слишком много неверных вводов пароля."
   ip_banned: "<red>Ваш IP (<yellow>{player_ip}</yellow>) временно заблокирован из-за слишком большого количества неудачных попыток входа."
+  email_banned: "<red>Слишком много неверных кодов из письма. Ваш IP (<yellow>{player_ip}</yellow>) временно заблокирован."
   max_registration_exceeded: "<red>Вы превысили максимальное количество регистраций ({count}/{max} {names}) для вашего соединения.</red>"
+  registration_unavailable: "<red>Регистрация временно недоступна. Попробуйте позже или свяжитесь с администратором.</red>"
 
 # In-dialog inline error labels (appended to the input field label)
 error:
@@ -20,6 +22,7 @@ error:
   password_empty: "Пароль не может быть пустым"
   passwords_mismatch: "Пароли не совпадают"
   captcha_incorrect: "Неверный код"
+  password_too_weak: "Пароль не соответствует требованиям сервера"
 
 # In-game chat messages (shown to the player after they spawn)
 message:
@@ -96,6 +99,8 @@ settings:
   option_post_spawn: "<white>После входа</white>"
   label_session_autologin: "<white>Автовход по сессии</white>"
   hover_session_autologin: "<gray>Пропускает диалог, когда AuthMe принял бы существующую сессию игрока.</gray>"
+  label_fastlogin: "<white>Делегировать FastLogin</white>"
+  hover_fastlogin: "<gray>Позволяет FastLogin или FastLoginPlus проверять premium- и Bedrock-игроков вместо собственного автовхода AuthMeBia. Требуется один из них.</gray>"
   label_premium_autologin: "<white>Premium автовход</white>"
   hover_premium_autologin: "<gray>Пропускает диалог для premium UUID, совпадающего с сохранённой учётной записью.</gray>"
   label_bedrock_autologin: "<white>Bedrock автовход</white>"
@@ -110,6 +115,16 @@ settings:
   hover_totp_2fa: "<gray>Показывает диалог кода TOTP от AuthMe после правильного пароля.</gray>"
   label_email: "<white>Подтверждение email</white>"
   hover_email: "<gray>Требует подтверждение email после регистрации, когда email настроен в AuthMe.</gray>"
+  label_email_no_verify: "<white>Спрашивать email без подтверждения</white>"
+  hover_email_no_verify: "<gray>Собирает email при регистрации и сохраняет его уже подтверждённым, чтобы игроку не нужно было вводить код.</gray>"
+  label_unregister_verify: "<white>Код email для /unreg</white>"
+  hover_unregister_verify: "<gray>Заменяет чат-код удаления аккаунта AuthMe на диалог. Требует настроенный email AuthMe.</gray>"
+  label_ip_ban: "<white>Временный бан IP</white>"
+  hover_ip_ban: "<gray>Временно блокирует IP после повторных неверных паролей или кодов с этого адреса.</gray>"
+  label_register_notice: "<white>Заголовок-напоминание о регистрации</white>"
+  hover_register_notice: "<gray>Показывает заголовок, пока игрок не зарегистрирован, даже если диалог выключен.</gray>"
+  label_login_notice: "<white>Заголовок-напоминание о входе</white>"
+  hover_login_notice: "<gray>Показывает заголовок, пока игрок не вошёл, даже если диалог выключен.</gray>"
   label_login_timeout: "<white>Тайм-аут входа</white>"
   hover_login_timeout: "<gray>Кикает игроков, не прошедших аутентификацию за настроенное время.</gray>"
   label_otp_attempts: "<white>Лимит попыток OTP</white>"
@@ -160,8 +175,17 @@ config_editor:
   too_large: "<red>Файл или раздел слишком велик для одного диалога. Выберите меньший раздел.</red>"
   validation_error: "<red>Строка {line}: {reason}</red>"
   section_validation_error: "<red>Строка {section_line} в разделе (строка {file_line} в файле): {reason}</red>"
+  page_label: "<gray>Страница {page}/{pages}</gray>"
+  path_label: "<gray>Редактирование: <white>{path}</white></gray>"
+  key_button: "<white>{key}</white>"
+  prev_page: "<white><- Назад</white>"
+  next_page: "<white>Вперёд -></white>"
+  up: "<white>Вверх</white>"
+  edit_whole: "<white>Редактировать весь раздел</white>"
+  child_instructions: "<gray>Выберите ключ для редактирования или отредактируйте весь раздел.</gray>"
   unknown_line: "неизвестно"
   unknown_reason: "недействительный YAML"
+  command_section_denied: "<red>Для изменения custom_screens или custom_menus требуется разрешение authmebia.config.commands.</red>"
 
 command:
   player_only: "<red>Эта команда должна выполняться игроком.</red>"

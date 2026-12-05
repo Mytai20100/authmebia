@@ -125,6 +125,15 @@ public final class Lang {
         return parse("disconnect.ip_banned", player, ip);
     }
 
+    public Component disconnectEmailBanned(String player, String ip) {
+        return parse("disconnect.email_banned", player, ip);
+    }
+
+    public String emailBanReason(String ip) {
+        return plain("disconnect.email_banned",
+                "Too many wrong email codes from {player_ip}.", java.util.Map.of("player_ip", ip == null ? "" : ip));
+    }
+
     public Component disconnectMaxRegistrationExceeded(String ip, int max, int count, String names) {
         String raw = resolve("disconnect.max_registration_exceeded",
                 "<red>You have exceeded the maximum number of registrations ({count}/{max} {names}).</red>");
@@ -133,6 +142,10 @@ public final class Lang {
                 .replace("{names}", names == null ? "" : names);
         raw = applyPlaceholders(raw, null, ip);
         return MM.deserialize(raw);
+    }
+
+    public Component disconnectRegistrationUnavailable(String ip) {
+        return parse("disconnect.registration_unavailable", null, ip);
     }
 
     public String errorWrongPassword() {
@@ -145,6 +158,10 @@ public final class Lang {
 
     public String errorPasswordsMismatch() {
         return raw("error.passwords_mismatch", "Passwords do not match");
+    }
+
+    public String errorPasswordTooWeak() {
+        return raw("error.password_too_weak", "Password does not meet the server requirements");
     }
 
     public String errorCaptchaIncorrect() {

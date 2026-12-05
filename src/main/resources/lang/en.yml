@@ -12,7 +12,9 @@ disconnect:
   logout: "<gray>You have been disconnected."
   too_many_attempts: "<red>Too many failed login attempts."
   ip_banned: "<red>Your IP (<yellow>{player_ip}</yellow>) has been temporarily banned due to too many failed login attempts."
+  email_banned: "<red>Too many wrong email codes. Your IP (<yellow>{player_ip}</yellow>) has been temporarily banned."
   max_registration_exceeded: "<red>You have exceeded the maximum number of registrations ({count}/{max} {names}).</red>"
+  registration_unavailable: "<red>Registration is temporarily unavailable. Please try again later or contact an admin.</red>"
 
 # In-dialog inline error labels (appended to the input field label)
 error:
@@ -20,6 +22,7 @@ error:
   password_empty: "Password cannot be empty"
   passwords_mismatch: "Passwords do not match"
   captcha_incorrect: "Incorrect code"
+  password_too_weak: "Password does not meet the server requirements"
 
 # In-game chat messages (shown to the player after they spawn)
 message:
@@ -96,6 +99,8 @@ settings:
   option_post_spawn: "<white>After spawn</white>"
   label_session_autologin: "<white>Session auto-login</white>"
   hover_session_autologin: "<gray>Skips the dialog when AuthMe would accept the player's existing session.</gray>"
+  label_fastlogin: "<white>Delegate to FastLogin</white>"
+  hover_fastlogin: "<gray>Lets FastLogin or FastLoginPlus verify premium and Bedrock players, replacing AuthMeBia's own auto-login. Requires one of them installed.</gray>"
   label_premium_autologin: "<white>Premium auto-login</white>"
   hover_premium_autologin: "<gray>Skips the dialog for a premium UUID that matches the stored account.</gray>"
   label_bedrock_autologin: "<white>Bedrock auto-login</white>"
@@ -110,6 +115,16 @@ settings:
   hover_totp_2fa: "<gray>Shows the AuthMe TOTP code dialog after a correct password.</gray>"
   label_email: "<white>Email verification</white>"
   hover_email: "<gray>Requires email verification after registration when AuthMe email is configured.</gray>"
+  label_email_no_verify: "<white>Ask email without verifying</white>"
+  hover_email_no_verify: "<gray>Collects an email at registration and stores it already verified, so the player never has to enter a code.</gray>"
+  label_unregister_verify: "<white>Email code for /unreg</white>"
+  hover_unregister_verify: "<gray>Replaces AuthMe's chat-based unregister code with a dialog. Needs AuthMe email settings.</gray>"
+  label_ip_ban: "<white>Temporary IP ban</white>"
+  hover_ip_ban: "<gray>Temporarily bans an IP after repeated wrong passwords or codes from that address.</gray>"
+  label_register_notice: "<white>Register reminder title</white>"
+  hover_register_notice: "<gray>Shows an on-screen title while the player still has to register, even with dialogs off.</gray>"
+  label_login_notice: "<white>Login reminder title</white>"
+  hover_login_notice: "<gray>Shows an on-screen title while the player still has to log in, even with dialogs off.</gray>"
   label_login_timeout: "<white>Login timeout</white>"
   hover_login_timeout: "<gray>Kicks players who do not authenticate within the configured time.</gray>"
   label_otp_attempts: "<white>OTP attempt limit</white>"
@@ -160,8 +175,17 @@ config_editor:
   too_large: "<red>The file or section is too large for one dialog. Choose a smaller section.</red>"
   validation_error: "<red>Line {line}: {reason}</red>"
   section_validation_error: "<red>Section line {section_line} (file line {file_line}): {reason}</red>"
+  page_label: "<gray>Page {page}/{pages}</gray>"
+  path_label: "<gray>Editing: <white>{path}</white></gray>"
+  key_button: "<white>{key}</white>"
+  prev_page: "<white><- Prev</white>"
+  next_page: "<white>Next -></white>"
+  up: "<white>Up</white>"
+  edit_whole: "<white>Edit whole section</white>"
+  child_instructions: "<gray>Choose a key to edit, or edit the whole section.</gray>"
   unknown_line: "unknown"
   unknown_reason: "invalid YAML"
+  command_section_denied: "<red>Changing custom_screens or custom_menus requires the authmebia.config.commands permission.</red>"
 
 command:
   player_only: "<red>This command must be run by a player.</red>"

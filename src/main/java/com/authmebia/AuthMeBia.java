@@ -6,11 +6,13 @@ import com.authmebia.data.PlayerDataStore;
 import com.authmebia.lang.Lang;
 import com.authmebia.listeners.bialist.BiaList;
 import com.authmebia.listeners.captcha.Captcha;
+import com.authmebia.listeners.emailguard.EmailAttemptGuard;
 import com.authmebia.listeners.ipguard.IpGuard;
 import com.authmebia.listeners.recoverstore.RecoverStore;
 import com.authmebia.listeners.screendismiss.ScreenDismissStore;
 import com.authmebia.listeners.version.Version;
 import com.authmebia.metrics.Metrics;
+import com.authmebia.notifications.AuthNoticeService;
 import com.authmebia.notifications.TitleService;
 import com.authmebia.update.UpdateChecker;
 import io.papermc.paper.command.brigadier.Commands;
@@ -34,12 +36,14 @@ public final class AuthMeBia extends JavaPlugin {
     private PlayerDataStore playerDataStore;
     private BiaList biaList;
     private RecoverStore recoverStore;
+    private EmailAttemptGuard emailAttemptGuard;
     private ScreenDismissStore screenDismissStore;
     private boolean foliaServer;
     private com.authmebia.platform.Scheduler scheduler;
     private OkHttpClient httpClient;
     private AuthMe authMeListener;
     private TitleService titleService;
+    private AuthNoticeService authNoticeService;
     private com.authmebia.notifications.ToastListener toastListener;
     private Metrics metrics;
     private UpdateChecker updateChecker;
@@ -59,12 +63,14 @@ public final class AuthMeBia extends JavaPlugin {
         saveDefaultConfig();
         cfg = new Cfg(this);
         titleService = new TitleService(this);
+        authNoticeService = new AuthNoticeService(this);
         lang = new Lang(this);
         captcha = new Captcha();
         ipGuard = new IpGuard();
         playerDataStore = new PlayerDataStore(this);
         biaList = new BiaList(this, playerDataStore);
         recoverStore = new RecoverStore(this, playerDataStore);
+        emailAttemptGuard = new EmailAttemptGuard(this, playerDataStore);
         screenDismissStore = new ScreenDismissStore(this, playerDataStore);
 
         httpClient = new OkHttpClient.Builder()
@@ -119,8 +125,67 @@ public final class AuthMeBia extends JavaPlugin {
         warnIfAuthMeDialogConflict();
         warnIfBedrockGeyserModeUnsafe();
         warnIfPinSliderTooShort();
+        warnIfCustomMenusUnsupported();
+        warnIfTotpUnenforceable();
+        warnIfAuthMeLoginCaptchaUnused();
+        warnIfFastLoginMissing();
 
         getLogger().info("AuthMeBia enabled on " + platformName() + ".");
+    }
+
+    /**
+     * forceLogin() skips AuthMe's own TOTP check, so the dialog is the only
+     * thing that can ask for a code. If the TOTP backend could not be bound,
+     * every account with a TOTP key would be logged in on password alone.
+     */
+    private void warnIfTotpUnenforceable() {
+        if (authMeListener == null || authMeListener.totpBackendAvailable()) return;
+        getLogger().warning("AuthMe's TOTP backend could not be read. Accounts with two-factor "
+                + "authentication enabled will not be asked for a code by the AuthMeBia dialog; "
+                + "disable AuthMeBia's dialog (dialog.enabled: false) until this is resolved.");
+    }
+
+    /**
+     * AuthMe's login captcha is delivered as a chat code and only enforced
+     * inside AuthMe's own /login. The dialog path never reaches it, so a server
+     * that relies on it has no captcha at all while the dialog is on.
+     */
+    private void warnIfAuthMeLoginCaptchaUnused() {
+        if (authMeListener == null) return;
+        if (!authMeListener.authMeCaptchaEnabled()) return;
+        if (cfg.captchaEnabled()) return;
+        getLogger().warning("AuthMe's login captcha (Security.captcha.useCaptcha) cannot be shown "
+                + "inside the AuthMeBia dialog, so it does not protect dialog logins. Enable "
+                + "captcha.enabled in AuthMeBia's config.yml, or turn the dialog off.");
+    }
+
+    /**
+     * custom_menus are registered by the bootstrapper, before the plugin exists.
+     * On a server without the dialog registry they are silently skipped, so say
+     * so once here instead of leaving admins wondering where the menu went.
+     */
+    private void warnIfCustomMenusUnsupported() {
+        int configured = cfg.enabledCustomMenus();
+        if (configured <= 0) return;
+
+        if (!com.authmebia.dialog.custommenu.MenuRegistryState.dialogApiPresent()) {
+            getLogger().warning("custom_menus is configured (" + configured + " enabled entr"
+                    + (configured == 1 ? "y" : "ies") + ") but this server has no dialog registry. "
+                    + "Pause screen and Quick Actions menus need Paper 1.21.7 or newer; the entries are ignored.");
+            return;
+        }
+
+        String failure = com.authmebia.dialog.custommenu.MenuRegistryState.failure();
+        if (failure != null) {
+            getLogger().warning("custom_menus could not be registered: " + failure);
+            return;
+        }
+
+        int registered = com.authmebia.dialog.custommenu.MenuRegistryState.registeredMenus();
+        if (registered < configured) {
+            getLogger().warning("Only " + registered + " of " + configured
+                    + " enabled custom_menus entries were registered; check the startup log for the ones that failed.");
+        }
     }
 
     private void warnIfPinSliderTooShort() {
@@ -149,9 +214,10 @@ public final class AuthMeBia extends JavaPlugin {
                 if (pinLength < minPasswordLength) {
                     getLogger().warning("auth_mode.pin.length is " + pinLength
                             + ", but AuthMe's settings.security.minPasswordLength is " + minPasswordLength
-                            + ". Every PIN register/login will be rejected by AuthMe as too short. "
-                            + "Raise auth_mode.pin.length to at least " + minPasswordLength
-                            + ", or lower minPasswordLength in AuthMe's own config.yml.");
+                            + ". AuthMeBia now runs AuthMe's password rules on dialog registrations, so "
+                            + "every PIN registration will be rejected as too short and PIN players cannot "
+                            + "create an account. Raise auth_mode.pin.length to at least " + minPasswordLength
+                            + ", lower minPasswordLength in AuthMe's own config.yml, or use auth_mode.mode: password.");
                 }
             }
 
@@ -161,9 +227,11 @@ public final class AuthMeBia extends JavaPlugin {
                 if (sliderLength < minPasswordLength) {
                     getLogger().warning("auth_mode.slider.length is " + sliderLength
                             + ", but AuthMe's settings.security.minPasswordLength is " + minPasswordLength
-                            + ". Every slider register/login will be rejected by AuthMe as too short. "
-                            + "Raise auth_mode.slider.length to at least " + minPasswordLength
-                            + ", or lower minPasswordLength in AuthMe's own config.yml.");
+                            + ". AuthMeBia now runs AuthMe's password rules on dialog registrations, so "
+                            + "every slider registration will be rejected as too short and slider players "
+                            + "cannot create an account. Raise auth_mode.slider.length to at least "
+                            + minPasswordLength + ", lower minPasswordLength in AuthMe's own config.yml, "
+                            + "or use auth_mode.mode: password.");
                 }
             }
         } catch (Exception e) {
@@ -180,6 +248,19 @@ public final class AuthMeBia extends JavaPlugin {
                 + "auth-type is set to 'online' (real Xbox Live sign-in) in Geyser's config.yml. If Geyser "
                 + "is running in offline mode, this setting lets anyone auto-login as any Bedrock identity "
                 + "with no password. See the auto.bedrock_mode comment in config.yml for details.");
+    }
+
+    private void warnIfFastLoginMissing() {
+        if (!cfg().fastloginConfigured()) return;
+        if (com.authmebia.listeners.fastlogin.FastLogin.isPresent()) {
+            getLogger().info("auto.fastlogin is enabled: premium and Bedrock verification is delegated to "
+                    + com.authmebia.listeners.fastlogin.FastLogin.name()
+                    + "; auto.premium_autologin and auto.bedrock_autologin are ignored.");
+            return;
+        }
+        getLogger().warning("auto.fastlogin is enabled but neither FastLogin nor FastLoginPlus is installed. "
+                + "Nothing verifies premium or Bedrock players, so every player sees the normal dialog. "
+                + "Install one of those plugins or set auto.fastlogin to false.");
     }
 
     private void warnIfAuthMeDialogConflict() {
@@ -280,6 +361,10 @@ public final class AuthMeBia extends JavaPlugin {
         return recoverStore;
     }
 
+    public EmailAttemptGuard emailAttemptGuard() {
+        return emailAttemptGuard;
+    }
+
     public ScreenDismissStore screenDismissStore() {
         return screenDismissStore;
     }
@@ -352,6 +437,10 @@ public final class AuthMeBia extends JavaPlugin {
 
     public TitleService titles() {
         return titleService;
+    }
+
+    public AuthNoticeService authNotices() {
+        return authNoticeService;
     }
     public com.authmebia.notifications.ToastListener toastListener() {
         return toastListener;

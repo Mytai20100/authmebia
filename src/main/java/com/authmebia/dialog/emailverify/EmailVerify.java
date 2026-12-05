@@ -1,6 +1,7 @@
 package com.authmebia.dialog.emailverify;
 
 import com.authmebia.cfg.Cfg;
+import com.authmebia.debug.DebugOnly;
 import com.authmebia.dialog.email.Email;
 import com.authmebia.dialog.forgot.Forgot;
 import com.authmebia.lang.Lang;
@@ -28,9 +29,15 @@ public final class EmailVerify {
         Forgot.clearSession(uuid);
     }
 
+    @DebugOnly
     public static void showEmailVerifyDebugIngame(Player player, Cfg cfg, Lang lang) {
         final String dummyEmail = "debug@example.com";
-        final String debugCode = "123456";
+        // Random per invocation, never a fixed value: a hard-coded code would
+        // become a working bypass the moment this preview is reused by the
+        // real verification flow.
+        final String debugCode = com.authmebia.dialog.util.Util.genNumericCode(cfg.emailCodeLength());
+        player.sendMessage(Component.text("[debug] Email verify preview code: " + debugCode,
+                NamedTextColor.YELLOW));
         Cfg.withPlayerContext(player.getName(), () ->
                 showEmailVerifyDebugLoop(player, cfg, lang, dummyEmail, debugCode, System.currentTimeMillis(), null));
     }
