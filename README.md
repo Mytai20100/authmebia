@@ -9,6 +9,11 @@ An addon for AuthMe Reloaded that replaces dialog-based login and register promp
 </div>
 
 ---
+- **Video showcase:**
+
+- [![https://youtu.be/0VmRv_lDInQ?si=NDVmErnb1rLIJTiu](https://i.ytimg.com/vi/0VmRv_lDInQ/hq720.jpg)](https://youtu.be/0VmRv_lDInQ?si=NDVmErnb1rLIJTiu)
+
+---
 
 <details>
 <summary>Login</summary>
@@ -268,7 +273,7 @@ Use `show` with `captcha` or `email` to preview those dialogs directly without g
 
 ## AuthMe API used
 
-AuthMeBia hooks into AuthMe Reloaded through reflection rather than a compile-time API dependency.So it can run on any old-authme version.
+AuthMeBia hooks into AuthMe Reloaded through reflection rather than a compile-time API dependency.So it can run on any old-authme version or any fork. 
 
 | Class | Usage |
 |---|---|
@@ -308,6 +313,7 @@ The implementation in AuthMeBia is original and contains no AuthMeReloaded sourc
 - **Statistics:**
   [![Graph](https://bstats.org/signatures/bukkit/authmebia.svg)](https://bstats.org/plugin/bukkit/authmebia/34912)
 
+- **Or link** https://bstats.org/plugin/bukkit/authmebia/34912  
 ---
 
 ## Building from source
