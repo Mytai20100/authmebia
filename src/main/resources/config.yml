@@ -537,11 +537,18 @@ links:
   button_width: 200
 
   # List of link buttons to display. Each entry supports:
-  #   enabled - whether this specific button is shown.
-  #   label   - button text, supports MiniMessage tags and {player}.
-  #   action  - "open_url" to open a link, or "copy" to copy text/IP to clipboard.
-  #   value   - the URL to open, or the text to copy.
-  #   width   - button width in pixels, overrides the default button_width above.
+  #   enabled  - whether this specific button is shown.
+  #   label    - button text, supports MiniMessage tags and {player}.
+  #   action   - "open_url" to open a link, or "copy" to copy text/IP to clipboard.
+  #   value    - the URL to open, or the text to copy.
+  #   width    - button width in pixels, overrides the default button_width above.
+  #   position - where the button sits relative to Login/Register/Logout:
+  #              top     - above them
+  #              bottom  - below them (same as position: grouped above)
+  #              1, 2, ... - that slot in the final button list
+  #              Leave it out to keep the layout chosen by position: above.
+  #              No effect when position: separated above, since the link
+  #              buttons then already have their own row.
   buttons:
     - enabled: true
       label: "<#5865F2>Discord</#5865F2>"
@@ -990,8 +997,9 @@ custom_titles:
 #                     Screens with the same trigger run in config order, from top to
 #                     bottom. The next screen starts after a close/command/console
 #                     button is clicked; open_url/copy and ESC do not advance the queue.
-#                     A fallback OK button is added when a screen has no
-#                     close/command/console button.
+#                     A <custom_screen:ID> button opens that screen instead and the
+#                     queue continues after it is closed. A fallback OK button is added
+#                     when a screen has no close/command/console button.
 #   sound_on_show   - Minecraft sound played when the screen opens (in-game only).
 #                     Format: "namespace:sound.name" or "namespace:sound.name volume pitch"
 #                     Example: "minecraft:ui.button.click 1.0 1.0"
@@ -1007,26 +1015,54 @@ custom_titles:
 #                     checkbox_action below. Leave unset for no checkbox.
 #   checkbox_action - what ticking checkbox_label does when the player
 #                     dismisses the screen, for postjoin/prejoin triggers only
-#                     ("/bia screen <id>" always shows the screen regardless):
+#                     ("/bia screen <id>" and a <custom_screen:ID> button always
+#                     show the screen regardless, since those are explicit):
 #                       show  (default) - purely cosmetic; the screen shows
 #                               again next time it's triggered either way
 #                       close           - ticked = never show this screen to
 #                               this player again (persisted, survives
 #                               restarts). Left unticked = shows again next
 #                               time, same as "show".
-#                     Only takes effect on a "close", "command", or
-#                     "console" button — "open_url" and "copy" buttons never
-#                     send the checkbox's value back to the server (a Paper
+#                     Only takes effect on a "close", "command", "console" or
+#                     <custom_screen:ID> button — "open_url" and "copy" buttons
+#                     never send the checkbox's value back to the server (a Paper
 #                     client-only action), so a checkbox on a screen with
 #                     only those button types can never actually fire.
 #
 # Each button supports:
-#   label   - button text, full MiniMessage + {player}
-#   action  - close, open_url, copy, command (as player), console (as console)
-#   value   - URL/text/command depending on action; supports {player}
-#   width   - button width in pixels (overrides button_width)
-#   sound   - Minecraft sound played when this button is clicked (in-game only)
-#             Format: "namespace:sound.name" or "namespace:sound.name volume pitch"
+#   label    - button text, full MiniMessage + {player}
+#   action   - close, open_url, copy, command (as player), console (as console),
+#              or a dialog tag: <custom_screen:ID> / <custom_menu:ID>
+#   value    - URL/text/command depending on action; supports {player}
+#              For the two tag actions it may be left out, and then it also
+#              accepts a plain id (action: open_screen, value: rules).
+#   width    - button width in pixels (overrides button_width)
+#   sound    - Minecraft sound played when this button is clicked (in-game only)
+#              Format: "namespace:sound.name" or "namespace:sound.name volume pitch"
+#   position - where the button sits in this screen's button list:
+#              top / bottom / 1-based number. Omit to keep the config order.
+#
+# Dialog tags:
+#   <custom_screen:ID> opens another custom_screens entry, replacing this dialog.
+#   <custom_menu:ID>   opens a custom_menus entry (see the section below).
+#   A tag whose ID does not exist is dropped from the dialog with one console
+#   warning, at startup and on /bia reload, so it can never fail on click.
+#   A tag that opens its own screen is dropped for the same reason.
+#
+#   <custom_menu:ID> needs the menu to have been registered at startup, so it
+#   only works for menus that were already in config.yml when the server
+#   started; adding one and running /bia reload logs a warning until restart.
+#   It is also unusable on a prejoin screen or on a screen that is part of a
+#   list of postjoin screens, because a registry dialog reports no dismissal
+#   and the remaining screens would never be shown.
+#
+#   Menus have no navigation history of their own and no Back button: pressing
+#   ESC always closes the whole dialog. If you want to go back, put a button on
+#   a sub screen that reopens the previous one, e.g. on a screen other than
+#   main_menu:
+#     - label: "<gray>Back</gray>"
+#       action: "<custom_screen:main_menu>"
+#   (A button cannot open the very screen it sits on; that one is dropped.)
 #
 # Use {player} in title, content, and button values/labels as a placeholder.
 custom_screens:
@@ -1075,16 +1111,21 @@ custom_screens:
 # Quick Actions menu (the dialog opened with the Quick Actions keybind).
 #
 # Unlike custom_screens above, these are registered into the client's dialog
-# registry while the server is still starting up. That has three consequences
+# registry while the server is still starting up. That has four consequences
 # you must know about:
 #
 #   1. A server restart is required after editing this section. /bia reload
 #      does not (and cannot) re-register them.
-#   2. Placeholders are not available: no {player}, no PlaceholderAPI, no
-#      <icons:name> tag. Only plain MiniMessage formatting.
-#   3. Buttons cannot run server-side code, so "console" is not supported
-#      here. Use "command" (runs as the player), "open_url", "copy", or
-#      "close".
+#   2. Placeholders are not available in the menu's own title, external_title
+#      and content: no {player}, no PlaceholderAPI, no <icons:name> tag. Only
+#      plain MiniMessage formatting. A screen opened from a menu button is
+#      built at click time, so that screen does resolve {player} and
+#      PlaceholderAPI as usual.
+#   3. "console" is not supported here, because there is no console dispatch
+#      from a client-registered dialog. Use "command" (runs as the player),
+#      "open_url", "copy", "close", or a dialog tag.
+#   4. A menu is only reachable from the pause screen / Quick Actions, or from
+#      a custom_screens button tagged <custom_menu:ID>.
 #
 # Requires Paper 1.21.7 or newer: that is the first Paper release whose API can
 # register dialogs and dialog tags. On older servers the entries are ignored and
@@ -1107,10 +1148,22 @@ custom_screens:
 #   buttons        - list of buttons, see below
 #
 # Each button supports:
-#   label   - button text, MiniMessage
-#   action  - close, open_url, copy, command (as the player)
-#   value   - URL/text/command depending on action
-#   width   - button width in pixels (overrides button_width)
+#   label    - button text, MiniMessage
+#   action   - close, open_url, copy, command (as the player), or a dialog tag:
+#              <custom_screen:ID> / <custom_menu:ID>
+#   value    - URL/text/command depending on action. For the two tag actions it
+#              may be left out, and then it also accepts a plain id
+#              (action: open_screen, value: rules).
+#   width    - button width in pixels (overrides button_width)
+#   position - where the button sits in this menu's button list:
+#              top / bottom / 1-based number. Omit to keep the config order.
+#
+# A <custom_screen:ID> / <custom_menu:ID> button in a menu is resolved when it
+# is clicked, not while the menu is registered, so it always uses the current
+# config.yml: a screen added or edited later via /bia reload is picked up
+# without a restart, and a target that no longer exists is warned about once
+# and does nothing. A <custom_menu:ID> button still cannot point at a menu that
+# was not present at startup, since that menu was never registered.
 #
 # "command" runs as the player. A leading slash is accepted but stripped
 # before the command is sent, because the dialog action expects the command
@@ -1157,6 +1210,10 @@ custom_menus:
   #     - label: "<yellow>Copy Discord link</yellow>"
   #       action: copy
   #       value: "https://discord.gg/abc"
+  #     # Opens another custom_screens entry; resolved when clicked, so it
+  #     # picks up /bia reload changes.
+  #     - label: "<gray>Rules</gray>"
+  #       action: "<custom_screen:example>"
 
 # Custom toast notifications (the small achievement-style popup in the top
 # right corner of the screen). Each entry is shown once per matching player

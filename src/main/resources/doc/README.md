@@ -232,6 +232,23 @@ register dialog — plus any link buttons shown alongside them when
 dialogs (captcha, 2FA, recover, rule) are unaffected and keep their own
 layout.
 
+### Individual `position`
+
+Every `links.buttons` entry (and every button of a custom screen or menu)
+accepts an optional `position` key that overrides where it ends up:
+
+| Value | Behaviour |
+|-------|-----------|
+| `top` | Placed above the main button cluster (Login/Register/Logout) |
+| `bottom` | Placed below it — the same spot `links.position: grouped` uses |
+| `1`, `2`, ... | That slot in the final list, counted from the top |
+
+Entries without `position` keep the layout chosen by `links.position` and the
+order they appear in the config, so existing configs are unchanged. An
+unparsable value is ignored rather than treated as an error. With
+`links.position: separated` the link buttons already render in their own
+group, so individual `position` values have no effect there.
+
 ---
 
 ## Button Click Sounds
@@ -548,7 +565,7 @@ custom_screens:
 | `titles_trigger` | string/list | none | Post-join event(s) that allow `titles_scripts` to play. `is_logout` is dialog-only; see Custom Titles above. |
 | `icon` | string | none | Name of an `item`-type entry under `custom_icons:` in `config.yml`, shown as a small icon above the dialog's content. Only `item`-type icons are usable here — `sprite`/`player_head` icons go inline in `title`/`content` instead, via `<icons:name>`. |
 | `checkbox_label` | string | none | If set, shows a checkbox with this label (MiniMessage + `{player}`). Leave unset for no checkbox. |
-| `checkbox_action` | string | `show` | What ticking `checkbox_label` does when the player dismisses the screen — see below. Only takes effect for `postjoin`/`prejoin` triggers; `/bia screen <id>` always shows the screen regardless. |
+| `checkbox_action` | string | `show` | What ticking `checkbox_label` does when the player dismisses the screen — see below. Only takes effect for `postjoin`/`prejoin` triggers; `/bia screen <id>` and a `<custom_screen:ID>` button always show the screen regardless, since those are explicit. |
 
 ### `checkbox_action` values
 
@@ -557,12 +574,12 @@ custom_screens:
 | `show` (default) | Purely cosmetic — the screen shows again next time it's triggered either way. |
 | `close` | Ticked = never show this screen to this player again (persisted, survives restarts). Left unticked = shows again next time, same as `show`. |
 
-`checkbox_action: close` only fires from a `close`, `command`, or `console`
-button — `open_url` and `copy` are client-only actions that never send the
-checkbox's value back to the server, so a checkbox on a screen with only
-those button types can never actually trigger it. Use `/bia screen reset
-<player> [id]` to clear a player's "closed forever" checkbox for a screen
-(omit `id` to reset all screens for that player).
+`checkbox_action: close` only fires from a `close`, `command`, `console`, or
+`<custom_screen:ID>` button — `open_url` and `copy` are client-only actions
+that never send the checkbox's value back to the server, so a checkbox on a
+screen with only those button types can never actually trigger it. Use `/bia
+screen reset <player> [id]` to clear a player's "closed forever" checkbox for
+a screen (omit `id` to reset all screens for that player).
 
 
 ### `trigger` values
@@ -593,12 +610,17 @@ list.
   multiple postjoin screens no longer replace each other or get skipped.
 
 The queue advances only on a server-side button action: `close`, `command`,
-or `console`. `open_url` and `copy` are handled entirely by the client and do
-not notify the server, and closing with ESC or by clicking outside the dialog
-does not advance the queue either. If a screen has no server-side button,
-AuthMeBia adds a fallback `OK` button so the dialog can
-be closed and the next screen can still be reached. Manual `/bia screen <id>`
-calls are immediate and do not use the automatic queue.
+`console`, or a `<custom_screen:ID>` button. `open_url` and `copy` are handled
+entirely by the client and do not notify the server, and closing with ESC or
+by clicking outside the dialog does not advance the queue either. If a screen
+has no server-side button, AuthMeBia adds a fallback `OK` button so the dialog
+can be closed and the next screen can still be reached. Manual `/bia screen
+<id>` calls are immediate and do not use the automatic queue.
+
+A `<custom_screen:ID>` button opens that screen and hands the rest of the
+sequence to it, so the chain ends where a single screen would and the queue
+never advances twice. During `prejoin` the nested screen runs inside the same
+blocking step, so the player still cannot spawn while it is on screen.
 
 ### Button fields
 
@@ -609,6 +631,11 @@ calls are immediate and do not use the automatic queue.
 | `value` | string | `""` | URL, text, or command. Supports `{player}`. |
 | `width` | int | `button_width` | Button width in pixels |
 | `sound` | string | `""` | Sound played on click (in-game only) |
+| `position` | string/int | config order | Where the button sits in this screen's button list: `top`, `bottom`, or a 1-based number. |
+
+`position` only changes the order of the buttons inside that dialog; the
+`action`/`value` pair is unaffected. A value that is not one of the accepted
+forms is ignored, so the button keeps its configured place.
 
 ### Button `action` values
 
@@ -619,6 +646,67 @@ calls are immediate and do not use the automatic queue.
 | `copy` | Copies `value` to the player's clipboard |
 | `command` | Runs `value` as a command dispatched by the player |
 | `console` | Runs `value` as a command dispatched by the console |
+| `<custom_screen:ID>` | Opens another `custom_screens` entry, replacing this dialog |
+| `<custom_menu:ID>` | Opens a `custom_menus` entry (see Dialog Links below) |
+
+A tag target can also be written as `action: open_screen` (or `open_menu`)
+with the id in `value:` if you prefer that style; both forms are equivalent.
+
+### Dialog links (`<custom_screen:ID>` / `<custom_menu:ID>`)
+
+```yaml
+buttons:
+  - label: "<aqua>Rules</aqua>"
+    action: "<custom_screen:rules>"
+  - label: "<gold>Server Menu</gold>"
+    action: "<custom_menu:server_menu>"
+```
+
+Both tags are resolved when the dialog is built (for a `custom_screens` entry)
+or when its button is clicked (for a `custom_menus` entry):
+
+- An id that does not exist, or that points at a disabled screen, drops that
+  single button and logs one console warning. The rest of the dialog is
+  unaffected and clicking can never fail.
+- A button that opens its own screen is dropped too, so a screen cannot be
+  made to open itself in a loop.
+- The warnings are emitted at startup and on `/bia reload`, so a broken
+  reference is visible without waiting for a player to join.
+- Clicking a `<custom_screen:ID>` button always shows that screen, even if the
+  player has ticked a `checkbox_action: close` checkbox on it earlier. The
+  checkbox only suppresses the automatic `postjoin`/`prejoin` show.
+
+Both tags work in `custom_screens` buttons and in `custom_menus` buttons. A
+menu resolves its target at click time, so a screen it opens is read from the
+current `config.yml` (a `/bia reload` edit is picked up) and resolves
+`{player}` and PlaceholderAPI normally.
+
+Three limits come from how `custom_menus` work:
+
+- A menu is registered once at startup, so a tag can only point at a menu that
+  was already in `config.yml` when the server started. Adding one and running
+  `/bia reload` logs a warning naming that entry until the next restart.
+- A menu's own title, `external_title` and content are fixed before any player
+  exists, so they have no `{player}`, no PlaceholderAPI and no `<icons:name>`.
+- A menu dialog reports no dismissal back to the server, so a
+  `<custom_menu:ID>` button is dropped on a `prejoin` screen and on a screen
+  that is part of a `postjoin` sequence, because the remaining screens would
+  never be reached. Put such a button on a screen that is shown on its own, or
+  use a `<custom_screen:ID>` button instead.
+
+Navigating between screens replaces the current dialog; there is no history.
+ESC closes the whole dialog, so if you want a "Back" button, add one
+explicitly:
+
+```yaml
+  - label: "<gray>Back</gray>"
+    action: "<custom_screen:main_menu>"
+```
+
+During `prejoin` a chain of screens still runs inside the same blocking step:
+each screen is shown, awaited and replaced in turn, so the pre-join queue
+cannot advance while a nested screen is on screen. The chain is capped at 8
+screens; a longer one is stopped with a console warning.
 
 ### Sound format
 

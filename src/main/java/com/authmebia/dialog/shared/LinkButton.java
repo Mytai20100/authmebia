@@ -42,13 +42,24 @@ public final class LinkButton {
     private final Action action;
     private final String value;
     private final int width;
+    private final ButtonPosition position;
 
     public LinkButton(boolean enabled, Component label, Action action, String value, int width) {
+        this(enabled, label, action, value, width, null);
+    }
+
+    public LinkButton(boolean enabled, Component label, Action action, String value, int width,
+                      ButtonPosition position) {
         this.enabled = enabled;
         this.label = label;
         this.action = action;
         this.value = value;
         this.width = width;
+        this.position = position;
+    }
+
+    public ButtonPosition position() {
+        return position;
     }
 
     public boolean enabled() {

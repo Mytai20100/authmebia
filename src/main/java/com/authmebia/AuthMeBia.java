@@ -126,6 +126,7 @@ public final class AuthMeBia extends JavaPlugin {
         warnIfBedrockGeyserModeUnsafe();
         warnIfPinSliderTooShort();
         warnIfCustomMenusUnsupported();
+        com.authmebia.dialog.customscreen.DialogLink.validateReferences(cfg);
         warnIfTotpUnenforceable();
         warnIfAuthMeLoginCaptchaUnused();
         warnIfFastLoginMissing();

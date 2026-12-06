@@ -13,9 +13,9 @@ import java.util.function.Function;
  * One entry of {@code custom_menus}. Unlike {@link CustomScreen}, a menu is a
  * dialog registered in the dialog registry during the bootstrap phase, so the
  * client itself can open it from the pause screen or with the Quick Actions
- * key. That also means its content is fixed at server startup and its buttons
- * cannot run server-side callbacks: only player commands, URLs, copy actions
- * and closing are possible.
+ * key. Its title and content are therefore fixed at startup (no {@code
+ * {player}}, no PlaceholderAPI), but its buttons may still carry a
+ * {@code customClick} callback that opens another screen or menu when clicked.
  */
 public record CustomMenu(
         String id,
@@ -99,11 +99,16 @@ public record CustomMenu(
                 if (!(entry instanceof Map<?, ?> buttonMap)) continue;
                 Component label = parser.apply(string(buttonMap, "label", "OK"));
                 if (label == null) label = Component.text("OK");
-                CustomScreen.Button.Action action =
-                        CustomScreen.Button.Action.parse(string(buttonMap, "action", "close"));
+                String rawAction = string(buttonMap, "action", "close");
+                CustomScreen.Button.Action action = CustomScreen.Button.Action.parse(rawAction);
                 String value = string(buttonMap, "value", "");
+                if (value.isBlank() && rawAction.trim().startsWith("<")) {
+                    value = rawAction;
+                }
                 int width = clampWidth(number(buttonMap, "width", buttonWidth));
-                buttons.add(new CustomScreen.Button(label, action, value, width, null));
+                com.authmebia.dialog.shared.ButtonPosition position =
+                        com.authmebia.dialog.shared.ButtonPosition.parse(string(buttonMap, "position", null));
+                buttons.add(new CustomScreen.Button(label, action, value, width, null, position));
             }
         }
 

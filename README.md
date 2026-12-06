@@ -176,12 +176,57 @@ An addon for AuthMe Reloaded that replaces dialog-based login and register promp
 **Admin tools**
 - Bypass list: players added with `/bia add` skip all dialogs of bia and fall back to AuthMe's own commands
 - Custom screens: define any number of dialog windows in config.yml and push them to any online player with `/bia screen <id> [player]`, or auto-show them on join with `trigger: postjoin`/`trigger: prejoin` instead of only on command. Screens with the same trigger run sequentially in config order: prejoin screens block until each server-side button click (with a 30-second safety timeout if the client never responds), and postjoin screens queue one after another instead of replacing each other; `open_url`/`copy` and ESC do not advance the queue. Screens can include an optional agreement checkbox (`checkbox_label`/`checkbox_action`) that permanently suppresses the screen for a player once ticked and dismissed; reset it with `/bia screen reset <player> [id]`
-- **Custom menus** (`custom_menus`): register your own dialogs into the vanilla pause screen and/or the Quick Actions menu. Each entry has a `target` (`pause` default, `quick_actions`, or `both`), a title (`external_title` is the label shown in the pause button/options list before opening), body text and the usual buttons (`close`, `open_url`, `copy`, `command` — `console` is not available here). They are registered at server startup, so a restart is required after editing (no `/bia reload`), and no placeholders or `<icons:name>` are available inside them. Requires Paper 1.21.7+; on older servers the entries are skipped with one startup warning. When several `pause` entries exist, the pause button opens the vanilla "Custom Options" picker instead of a single menu
+- **Dialog links** (`<custom_screen:ID>` / `<custom_menu:ID>` in a button's `action`): point a button at another custom screen or at a registered custom menu, so screens can form a menu tree. A tag that names a missing (or disabled) entry, or one that opens its own screen, is dropped with a single console warning at startup and on `/bia reload`, so clicking can never fail. The checkbox's "do not show again" flag never blocks an explicit click, and since vanilla dialogs have no history, a Back button is just another tag
+- **Button `position`** (`top` / `bottom` / a 1-based number): place any `links.buttons` entry or custom screen/menu button above or below the main cluster, or at an exact slot, without reordering the config
+- **Custom menus** (`custom_menus`): register your own dialogs into the vanilla pause screen and/or the Quick Actions menu. Each entry has a `target` (`pause` default, `quick_actions`, or `both`), a title (`external_title` is the label shown in the pause button/options list before opening), body text and the usual buttons (`close`, `open_url`, `copy`, `command`, plus the same `<custom_screen:ID>` / `<custom_menu:ID>` dialog tags — `console` is not available here). They are registered at server startup, so a restart is required after editing (no `/bia reload`); their own title/content take no placeholders, but a screen they open is built on click and does. Requires Paper 1.21.7+; on older servers the entries are skipped with one startup warning. When several `pause` entries exist, the pause button opens the vanilla "Custom Options" picker instead of a single menu
 - Debug commands: preview individual dialogs in-game without going through the full login flow
 - `/bia look <ip|player>` shows IPinfo data for an address or UUID/type information for a player name; the free IPinfo JSON endpoint works without configuration
 - `/bia settings` edits common options in category sub-dialogs; saving reloads config and lang immediately. Auto-login has the session, premium, Bedrock and FastLogin toggles; Security also has quick toggles for email collection without verification (`dialog.register.email_add_nonverify`), the `/unreg` email-code dialog, the `attempts.login` / `attempts.otp` limits and the temporary IP ban; Appearance has the register/login reminder titles (`dialog.register.notice.enabled` / `dialog.login.notice.enabled`)
 - `/bia config` edits config.yml in a dialog. Large files open a paged section picker (`<- Prev` / `Next ->`), and sections such as `dialog` open their own list of keys so `dialog.register.*` and `dialog.login.*` can be edited directly instead of typing the whole block by hand
 - Startup checks that warn in the console when AuthMe's own built-in dialog (`settings.registration.dialog.preJoin/postJoin.enable`) is also enabled (two dialogs at once), when `auto.fastlogin` is on but neither FastLogin nor FastLoginPlus is installed, when `custom_menus` is configured on a server without a dialog registry, and when a configured PIN/slider length is below AuthMe's `minPasswordLength`
+
+**Linking dialogs and moving buttons**
+
+Inside any `custom_screens` entry — and inside a `custom_menus` entry — a
+button can open another screen or a registered menu, and any button can be
+moved with `position`:
+
+```yaml
+custom_screens:
+  - id: main_menu
+    enabled: true
+    trigger: command
+    title: "<gold>Menu</gold>"
+    buttons:
+      - label: "<aqua>Rules</aqua>"
+        action: "<custom_screen:rules>"     # open another custom_screens entry
+      - label: "<gold>Server Menu</gold>"
+        action: "<custom_menu:server_menu>" # open a registered custom_menus entry
+        position: top                       # top / bottom / 1-based number
+```
+
+Going back needs its own button, because a dialog has no history — put it on
+the child screen (a button can never point at the screen it sits on):
+
+```yaml
+  - id: rules
+    enabled: true
+    trigger: command
+    title: "<gold>Rules</gold>"
+    content: "<gray>Be nice.</gray>"
+    buttons:
+      - label: "<gray>Back</gray>"
+        action: "<custom_screen:main_menu>"
+```
+
+- In a `custom_screens` entry both tags are resolved when the dialog is built, so an id that does not exist (or a disabled screen), or a button that opens the same screen it sits on, only drops that one button with a single console warning. The warnings are printed at startup and on `/bia reload`, and clicking can never fail.
+- In a `custom_menus` entry a tag is resolved when the button is clicked instead, because the menu is registered before any player exists. A target that has since disappeared is warned about once and does nothing, and a screen it opens is read from the current config, so `/bia reload` edits apply.
+- `action: open_screen` (or `open_menu`) with the id in `value:` is the same thing, if you prefer that style.
+- The checkbox's "do not show again" flag never blocks an explicit click — it only suppresses the automatic `postjoin`/`prejoin` show.
+- `<custom_menu:ID>` only works for a menu that was already registered when the server started (adding one needs a restart), and it is refused on a `prejoin` screen or on a screen inside a `postjoin` sequence, because a menu reports no dismissal back to the server and the remaining screens would never be reached.
+- A menu's own title/content have no `{player}` or PlaceholderAPI, but a screen opened from it is built on click and resolves them normally.
+- Vanilla dialogs have no history and ESC closes everything, so a Back button is just another `<custom_screen:ID>` tag on the child screen. A screen cannot point a button back at itself — that button is dropped.
+- `position` accepts `top` (above Login/Register/Logout), `bottom` (below them, same as `links.position: grouped`) or a 1-based slot number. Buttons without it keep the config order, so existing configs are unaffected. It has no effect inside `links.position: separated`, which already gives links their own group.
 
 **Extras**
 - **Custom inline icons** (`custom_icons` + `<icons:name>`): define named icons (atlas sprites, player heads, or full item icons) once in config.yml, then drop `<icons:name>` anywhere inside any dialog title, content, or button label to show it inline. Item-type icons can also be shown above a custom screen's content via that screen's `icon:` field
@@ -484,11 +529,13 @@ links:
       action: open_url
       value: "https://discord.gg/abc"
       width: 200
+      # position: top
     - enabled: true
       label: "<gray>{player}, copy IP</gray>"
       action: copy
       value: "play.example.com"
       width: 200
+      # position: bottom
 
 captcha:
   enabled: false
@@ -611,7 +658,10 @@ custom_titles:
 
 # Custom dialog screens. Show with: /bia screen <id> [player]
 # Reset a player's "closed forever" checkbox: /bia screen reset <player> [id]
-# Button actions: close, open_url, copy, command, console
+# Button actions: close, open_url, copy, command, console,
+#                 <custom_screen:ID>, <custom_menu:ID>
+# Buttons also accept position: top | bottom | <number>
+# See the "Linking dialogs and moving buttons" section above for examples.
 custom_screens:
   - id: example
     enabled: false
@@ -639,10 +689,12 @@ custom_screens:
 
 # Custom menus: dialogs registered into the vanilla pause screen and/or the
 # Quick Actions menu. Unlike custom_screens these are registered at server
-# startup, so a restart is required after editing (no /bia reload), and no
-# placeholders or <icons:name> are available. Button actions: close, open_url,
-# copy, command (no console). Full field notes live in config.yml above the
-# section.
+# startup, so a restart is required after editing (no /bia reload), and their
+# own title/content take no placeholders or <icons:name>. Button actions:
+# close, open_url, copy, command, or <custom_screen:ID>/<custom_menu:ID>
+# (resolved on click, so a screen opened this way does get {player}).
+# Buttons accept position: top | bottom | <number>.
+# Full field notes live in config.yml above the section.
 custom_menus:
   - id: server_menu
     enabled: false

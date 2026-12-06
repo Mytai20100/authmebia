@@ -17,11 +17,14 @@ import io.papermc.paper.registry.tag.TagKey;
 import io.papermc.paper.tag.TagEntry;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
 
 import java.io.File;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +43,17 @@ import java.util.Map;
 public final class CustomMenuRegistrar {
 
     private static final MiniMessage MM = MiniMessage.miniMessage();
+
+    /**
+     * A menu lives in the pause screen for the whole uptime and its buttons can
+     * be clicked any number of times, so the callback must never expire.
+     * {@code UNLIMITED_USES} is -1 and a lifetime of {@code Long.MAX_VALUE}
+     * nanos never trips the expiry check.
+     */
+    private static final ClickCallback.Options MENU_CLICK = ClickCallback.Options.builder()
+            .uses(ClickCallback.UNLIMITED_USES)
+            .lifetime(Duration.ofNanos(Long.MAX_VALUE))
+            .build();
 
     private CustomMenuRegistrar() {}
 
@@ -147,40 +161,89 @@ public final class CustomMenuRegistrar {
 
     private static DialogType buildType(BootstrapContext context, CustomMenu menu) {
         List<ActionButton> buttons = new ArrayList<>();
+        List<com.authmebia.dialog.shared.ButtonPosition> positions = new ArrayList<>();
         for (com.authmebia.dialog.customscreen.CustomScreen.Button button : menu.buttons()) {
             int width = button.width() > 0 ? button.width() : menu.buttonWidth();
             Component label = button.label() != null ? button.label() : Component.text("OK");
+            boolean tagAction = button.action() == com.authmebia.dialog.customscreen.CustomScreen.Button.Action.OPEN_SCREEN
+                    || button.action() == com.authmebia.dialog.customscreen.CustomScreen.Button.Action.OPEN_MENU;
+            if (tagAction && blank(button.target())) {
+                com.authmebia.dialog.shared.DialogTags.warnOnce("menu-empty:" + menu.id(),
+                        "custom_menus entry '" + menu.id() + "': a button has an empty dialog tag"
+                                + " target; that button was dropped.");
+                continue;
+            }
             DialogAction action = switch (button.action()) {
                 case OPEN_URL -> blank(button.value()) ? null
                         : DialogAction.staticAction(ClickEvent.openUrl(button.value().trim()));
                 case COPY -> blank(button.value()) ? null
                         : DialogAction.staticAction(ClickEvent.copyToClipboard(button.value()));
-                // A registry dialog is built once at startup and has no
-                // server-side callback, so a button can only run the command as
-                // the player. `commandTemplate` is NOT usable here: it requires
-                // at least one `$(variable)` and throws "No variables in macro"
+                // `run_command` is a client-side action, so it runs as the
+                // player. `commandTemplate` is NOT usable here: it requires at
+                // least one `$(variable)` and throws "No variables in macro"
                 // for a plain command. `run_command` must not carry the leading
                 // slash.
                 case COMMAND -> blank(button.value()) ? null
                         : DialogAction.staticAction(ClickEvent.runCommand(command(button.value())));
                 case CONSOLE -> {
-                    // There is no way to dispatch a console command from a
-                    // registry dialog, so the button would silently do nothing.
+                    // Deliberately not supported: a pause-screen button is one
+                    // click away for every player, so letting it dispatch
+                    // console commands turns any menu edit into console access.
                     context.getLogger().warn("custom_menus entry '" + menu.id()
                             + "': the 'console' button action is not supported in a pause/quick"
                             + " actions menu and that button will do nothing."
                             + " Use 'command' (runs as the player) instead.");
                     yield null;
                 }
+                // The dialog to open cannot be looked up while this menu is
+                // being built: the registry is not populated yet, and a screen
+                // needs the clicking player's name for {player}/PlaceholderAPI.
+                // A custom click callback runs at click time, so both are
+                // available there.
+                case OPEN_SCREEN -> DialogAction.customClick(
+                        (response, audience) -> openScreen(button.target(), audience, menu), MENU_CLICK);
+                case OPEN_MENU -> DialogAction.customClick(
+                        (response, audience) -> openMenu(button.target(), audience, menu), MENU_CLICK);
                 case CLOSE -> null;
             };
             buttons.add(ActionButton.builder(label).width(width).action(action).build());
+            positions.add(button.position());
         }
         if (buttons.isEmpty()) {
             buttons.add(ActionButton.builder(Component.text("OK")).width(menu.buttonWidth())
                     .action(null).build());
         }
-        return DialogType.multiAction(buttons, null, 1);
+        return DialogType.multiAction(
+                com.authmebia.dialog.shared.ButtonPosition.merge(List.of(), buttons, positions), null, 1);
+    }
+
+    private static void openScreen(String id, net.kyori.adventure.audience.Audience audience, CustomMenu menu) {
+        if (!(audience instanceof Player player) || !player.isOnline()) return;
+        // Resolved at click time, so config.yml is re-read and /bia reload
+        // applies without rebuilding the registered menu.
+        com.authmebia.dialog.customscreen.CustomScreen target =
+                com.authmebia.dialog.customscreen.CustomScreen.resolveScreen(id, player.getName());
+        if (target == null) {
+            com.authmebia.dialog.shared.DialogTags.warnOnce("menu-screen:" + menu.id() + ":" + id,
+                    "custom_menus entry '" + menu.id() + "': "
+                            + com.authmebia.dialog.customscreen.DialogLink.missingScreenReason(id)
+                            + " That button does nothing.");
+            return;
+        }
+        com.authmebia.dialog.customscreen.CustomScreen.showCustomScreen(player, target, player.getName());
+    }
+
+    private static void openMenu(String id, net.kyori.adventure.audience.Audience audience, CustomMenu menu) {
+        if (!(audience instanceof Player player) || !player.isOnline()) return;
+        Dialog registered = com.authmebia.dialog.customscreen.DialogLink.registeredMenu(id);
+        if (registered == null) {
+            com.authmebia.dialog.shared.DialogTags.warnOnce("menu-menu:" + menu.id() + ":" + id,
+                    "custom_menus entry '" + menu.id() + "': "
+                            + com.authmebia.dialog.customscreen.DialogLink.missingMenuReason(id)
+                            + " That button does nothing.");
+            return;
+        }
+        player.showDialog(registered);
     }
 
     private static boolean blank(String value) {
@@ -198,8 +261,8 @@ public final class CustomMenuRegistrar {
     /**
      * Reads {@code custom_menus} straight from config.yml, because the plugin
      * itself does not exist yet during the bootstrap phase. PlaceholderAPI and
-     * {@code {player}} are not available here: a registry dialog is built once
-     * at startup, before any player is known.
+     * {@code {player}} are therefore not available in a menu's title/content:
+     * the dialog is built once at startup, before any player is known.
      */
     public static List<CustomMenu> readMenus(BootstrapContext context, int defaultButtonWidth) {
         YamlConfiguration yaml;

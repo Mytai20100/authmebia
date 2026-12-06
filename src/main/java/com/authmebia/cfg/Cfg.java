@@ -3,6 +3,7 @@ package com.authmebia.cfg;
 import com.authmebia.AuthMeBia;
 import com.authmebia.dialog.Mode;
 import com.authmebia.dialog.customscreen.CustomScreen;
+import com.authmebia.dialog.shared.ButtonPosition;
 import com.authmebia.dialog.shared.LinkButton;
 import com.authmebia.dialog.util.IconSpec;
 import net.kyori.adventure.text.Component;
@@ -798,8 +799,9 @@ public class Cfg {
 
             String value = replacePlayer(readString(map, "value", ""), playerName);
             int width = clampWidth(readInt(map, "width", defaultWidth));
+            ButtonPosition position = ButtonPosition.parse(readString(map, "position", null));
 
-            result.add(new LinkButton(enabled, label, action, value, width));
+            result.add(new LinkButton(enabled, label, action, value, width, position));
         }
         return result;
     }
@@ -906,7 +908,39 @@ public class Cfg {
         return count;
     }
 
+    /**
+     * The raw {@code id}/{@code buttons} entries of every enabled
+     * {@code custom_menus}, for the startup reference check. The labels are not
+     * parsed: a broken MiniMessage tag must not take the load path down, and
+     * only the button actions matter for a link check.
+     */
+    public List<Map<?, ?>> customMenuButtons() {
+        List<Map<?, ?>> result = new ArrayList<>();
+        for (Map<?, ?> map : config.getMapList("custom_menus")) {
+            if (readBoolean(map, "enabled", true)) result.add(map);
+        }
+        return result;
+    }
+
     // Custom screens
+
+    /** Whether {@code id} matches an entry in {@code custom_screens}, enabled or not. */
+    public boolean screenConfigured(String id) {
+        return configuredId("custom_screens", id);
+    }
+
+    /** Whether {@code id} matches an entry in {@code custom_menus}, enabled or not. */
+    public boolean menuConfigured(String id) {
+        return configuredId("custom_menus", id);
+    }
+
+    private boolean configuredId(String section, String id) {
+        if (id == null || id.isBlank()) return false;
+        for (Map<?, ?> map : config.getMapList(section)) {
+            if (id.equalsIgnoreCase(readString(map, "id", "").trim())) return true;
+        }
+        return false;
+    }
 
     public CustomScreen customScreen(String id) {
         for (Map<?, ?> map : config.getMapList("custom_screens")) {
@@ -947,12 +981,19 @@ public class Cfg {
                 if (!(o instanceof Map<?, ?> bm)) continue;
                 Component label = parse(replacePlayer(readString(bm, "label", "OK"), contextPlayerName));
                 if (label == null) label = net.kyori.adventure.text.Component.text("OK");
-                CustomScreen.Button.Action action = CustomScreen.Button.Action.parse(readString(bm, "action", "close"));
+                String rawAction = readString(bm, "action", "close");
+                CustomScreen.Button.Action action = CustomScreen.Button.Action.parse(rawAction);
                 String value = readString(bm, "value", "");
+                // With a tag the target lives in the action itself; keep it as
+                // the value so Button#target() has one place to read from.
+                if (value.isBlank() && rawAction.trim().startsWith("<")) {
+                    value = rawAction;
+                }
                 int width = clampWidth(readInt(bm, "width", defaultWidth));
                 String btnSound = readString(bm, "sound", null);
                 if (btnSound != null && btnSound.isBlank()) btnSound = null;
-                buttons.add(new CustomScreen.Button(label, action, value, width, btnSound));
+                ButtonPosition position = ButtonPosition.parse(readString(bm, "position", null));
+                buttons.add(new CustomScreen.Button(label, action, value, width, btnSound, position));
             }
         }
         String iconName = readString(map, "icon", null);

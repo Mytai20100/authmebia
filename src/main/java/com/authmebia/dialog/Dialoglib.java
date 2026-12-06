@@ -2,6 +2,7 @@ package com.authmebia.dialog;
 
 import com.authmebia.AuthMeBia;
 import com.authmebia.cfg.Cfg;
+import com.authmebia.dialog.shared.ButtonPosition;
 import com.authmebia.dialog.shared.LinkButton;
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.dialog.DialogResponseView;
@@ -103,7 +104,13 @@ public final class Dialoglib {
     }
 
     public static DialogType buildType(Cfg cfg, String playerName, List<ActionButton> submitButtons, ActionButton logoutButton) {
-        List<ActionButton> links = linkActionButtons(cfg, playerName);
+        List<LinkButton> configuredLinks = linkButtons(cfg, playerName);
+        List<ActionButton> links = new ArrayList<>(configuredLinks.size());
+        List<ButtonPosition> positions = new ArrayList<>(configuredLinks.size());
+        for (LinkButton link : configuredLinks) {
+            links.add(linkButton(link));
+            positions.add(link.position());
+        }
         LinkButton.Layout layout = cfg.linksLayout();
         boolean horizontal = cfg.mainButtonLayout() == LinkButton.ButtonRowLayout.HORIZONTAL;
 
@@ -120,11 +127,24 @@ public final class Dialoglib {
             return DialogType.multiAction(all, logoutButton, horizontal ? all.size() : 1);
         }
 
-        List<ActionButton> all = new ArrayList<>(submitButtons.size() + 1 + links.size());
-        all.addAll(submitButtons);
-        if (logoutButton != null) all.add(logoutButton);
-        all.addAll(links);
-        return DialogType.multiAction(all, null, horizontal ? all.size() : links.size());
+        // Login/Register/Logout are the main cluster: `top` lands above them and
+        // `bottom` below, which is what `links.position: grouped` already does
+        // with one link button.
+        List<ActionButton> main = new ArrayList<>(submitButtons.size() + 1);
+        main.addAll(submitButtons);
+        if (logoutButton != null) main.add(logoutButton);
+        boolean moved = false;
+        for (ButtonPosition position : positions) {
+            if (position != null && position.kind() != ButtonPosition.Kind.BOTTOM) {
+                moved = true;
+                break;
+            }
+        }
+        // The grouped row count groups the *last* N buttons. A link moved above
+        // the main cluster would put a main button into that last row, so fall
+        // back to one button per row instead of a wrong layout.
+        int rows = horizontal ? main.size() + links.size() : moved ? 1 : links.size();
+        return DialogType.multiAction(ButtonPosition.merge(main, links, positions), null, rows);
     }
 
     public static void await(CountDownLatch latch) {
@@ -177,22 +197,26 @@ public final class Dialoglib {
         } catch (Exception ignored) {}
     }
 
-    private static List<ActionButton> linkActionButtons(Cfg cfg, String playerName) {
-        List<ActionButton> result = new ArrayList<>();
+    private static List<LinkButton> linkButtons(Cfg cfg, String playerName) {
+        List<LinkButton> result = new ArrayList<>();
         if (!cfg.linksEnabled()) return result;
         for (LinkButton link : cfg.linkButtons(playerName)) {
             if (!link.enabled()) continue;
             String value = link.value();
             if (value == null || value.isBlank()) continue;
-            ClickEvent clickEvent = link.action() == LinkButton.Action.COPY
-                    ? ClickEvent.copyToClipboard(value)
-                    : ClickEvent.openUrl(value);
-            result.add(ActionButton.builder(link.label())
-                    .width(link.width())
-                    .action(DialogAction.staticAction(clickEvent))
-                    .build());
+            result.add(link);
         }
         return result;
+    }
+
+    private static ActionButton linkButton(LinkButton link) {
+        ClickEvent clickEvent = link.action() == LinkButton.Action.COPY
+                ? ClickEvent.copyToClipboard(link.value())
+                : ClickEvent.openUrl(link.value());
+        return ActionButton.builder(link.label())
+                .width(link.width())
+                .action(DialogAction.staticAction(clickEvent))
+                .build();
     }
 
     private static java.lang.reflect.Method findCallbackSam() {

@@ -24,6 +24,8 @@ public final class Reload {
     public static void reload(AuthMeBia plugin) {
         plugin.cfg().reload();
         plugin.lang().reload();
+        com.authmebia.dialog.shared.DialogTags.reset();
+        com.authmebia.dialog.customscreen.DialogLink.validateReferences(plugin.cfg());
 
         if (plugin.authMeListener() != null) {
             plugin.authMeListener().refreshAuthMeConfigCache();
