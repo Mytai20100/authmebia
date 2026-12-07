@@ -240,14 +240,20 @@ accepts an optional `position` key that overrides where it ends up:
 | Value | Behaviour |
 |-------|-----------|
 | `top` | Placed above the main button cluster (Login/Register/Logout) |
-| `bottom` | Placed below it — the same spot `links.position: grouped` uses |
+| `bottom` | Placed below everything |
 | `1`, `2`, ... | That slot in the final list, counted from the top |
+| `row:col` | An exact cell of the button grid, both 1-based (`2:1`, `2,2`, `r2c1`). The dialog widens to the widest column used, so `2:1` + `2:2` sit side by side |
+| `footer` | `links.buttons` only: the dialog's separate exit row (the slot Logout uses with `links.position: separated`); also `separate` / `exit`. Only the first footer button gets it, the rest fall back to `bottom`. On a custom screen or menu it simply means `bottom` |
 
 Entries without `position` keep the layout chosen by `links.position` and the
 order they appear in the config, so existing configs are unchanged. An
 unparsable value is ignored rather than treated as an error. With
 `links.position: separated` the link buttons already render in their own
 group, so individual `position` values have no effect there.
+
+A `row:col` cell is applied to the list built so far, so numbers and grid
+cells can be mixed; a cell past the current end lands in the last slot
+(a dialog grid cannot have gaps).
 
 ---
 
@@ -631,11 +637,12 @@ blocking step, so the player still cannot spawn while it is on screen.
 | `value` | string | `""` | URL, text, or command. Supports `{player}`. |
 | `width` | int | `button_width` | Button width in pixels |
 | `sound` | string | `""` | Sound played on click (in-game only) |
-| `position` | string/int | config order | Where the button sits in this screen's button list: `top`, `bottom`, or a 1-based number. |
+| `position` | string/int | config order | Where the button sits in this screen's button list: `top`, `bottom`, a 1-based number, or `row:col` for a grid cell. |
 
 `position` only changes the order of the buttons inside that dialog; the
 `action`/`value` pair is unaffected. A value that is not one of the accepted
-forms is ignored, so the button keeps its configured place.
+forms is ignored, so the button keeps its configured place. The same field
+works on `custom_menus` buttons.
 
 ### Button `action` values
 

@@ -127,15 +127,33 @@ public final class Dialoglib {
             return DialogType.multiAction(all, logoutButton, horizontal ? all.size() : 1);
         }
 
+        // `footer` takes the dialog's separate exit row (where Logout sits with
+        // `links.position: separated`). There is only one such slot, so the first
+        // footer link gets it; Logout stays in the grid as it already does here.
+        ActionButton exit = null;
+        for (int i = 0; i < positions.size(); i++) {
+            ButtonPosition position = positions.get(i);
+            if (position != null && position.kind() == ButtonPosition.Kind.FOOTER) {
+                exit = links.remove(i);
+                positions.remove(i);
+                break;
+            }
+        }
+
         // Login/Register/Logout are the main cluster: `top` lands above them and
         // `bottom` below, which is what `links.position: grouped` already does
         // with one link button.
         List<ActionButton> main = new ArrayList<>(submitButtons.size() + 1);
         main.addAll(submitButtons);
         if (logoutButton != null) main.add(logoutButton);
+        if (links.isEmpty()) {
+            return DialogType.multiAction(main, exit, horizontal ? main.size() : 1);
+        }
         boolean moved = false;
         for (ButtonPosition position : positions) {
-            if (position != null && position.kind() != ButtonPosition.Kind.BOTTOM) {
+            if (position != null && position.kind() != ButtonPosition.Kind.BOTTOM
+                    && position.kind() != ButtonPosition.Kind.GRID
+                    && position.kind() != ButtonPosition.Kind.FOOTER) {
                 moved = true;
                 break;
             }
@@ -144,7 +162,10 @@ public final class Dialoglib {
         // the main cluster would put a main button into that last row, so fall
         // back to one button per row instead of a wrong layout.
         int rows = horizontal ? main.size() + links.size() : moved ? 1 : links.size();
-        return DialogType.multiAction(ButtonPosition.merge(main, links, positions), null, rows);
+        // `row:col` positions define the grid themselves, so they win over the
+        // heuristics above.
+        int columns = ButtonPosition.columnsFor(positions, rows);
+        return DialogType.multiAction(ButtonPosition.merge(main, links, positions, columns), exit, columns);
     }
 
     public static void await(CountDownLatch latch) {

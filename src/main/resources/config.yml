@@ -546,6 +546,15 @@ links:
   #              top     - above them
   #              bottom  - below them (same as position: grouped above)
   #              1, 2, ... - that slot in the final button list
+  #              row:col   - a cell of the button grid, both 1-based, e.g.
+  #                          "2:1" = row 2 column 1, "2:2" = row 2 column 2.
+  #                          The dialog gets as many columns as the widest
+  #                          col used, so "2:1" + "2:2" sit side by side
+  #                          under Login/Register/Logout.
+  #              footer    - its own row below the whole grid, like Logout
+  #                          with links.position: separated. The dialog has one
+  #                          such slot: only the first footer button gets it,
+  #                          the others fall back to bottom.
   #              Leave it out to keep the layout chosen by position: above.
   #              No effect when position: separated above, since the link
   #              buttons then already have their own row.
@@ -1040,7 +1049,8 @@ custom_titles:
 #   sound    - Minecraft sound played when this button is clicked (in-game only)
 #              Format: "namespace:sound.name" or "namespace:sound.name volume pitch"
 #   position - where the button sits in this screen's button list:
-#              top / bottom / 1-based number. Omit to keep the config order.
+#              top / bottom / 1-based number / row:col (e.g. "2:1", "2:2" for
+#              two buttons side by side on row 2). Omit to keep the config order.
 #
 # Dialog tags:
 #   <custom_screen:ID> opens another custom_screens entry, replacing this dialog.
@@ -1156,7 +1166,8 @@ custom_screens:
 #              (action: open_screen, value: rules).
 #   width    - button width in pixels (overrides button_width)
 #   position - where the button sits in this menu's button list:
-#              top / bottom / 1-based number. Omit to keep the config order.
+#              top / bottom / 1-based number / row:col (e.g. "2:1", "2:2" for
+#              two buttons side by side on row 2). Omit to keep the config order.
 #
 # A <custom_screen:ID> / <custom_menu:ID> button in a menu is resolved when it
 # is clicked, not while the menu is registered, so it always uses the current

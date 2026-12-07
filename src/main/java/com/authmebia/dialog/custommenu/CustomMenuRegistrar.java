@@ -213,8 +213,9 @@ public final class CustomMenuRegistrar {
             buttons.add(ActionButton.builder(Component.text("OK")).width(menu.buttonWidth())
                     .action(null).build());
         }
+        int columns = com.authmebia.dialog.shared.ButtonPosition.columnsFor(positions, 1);
         return DialogType.multiAction(
-                com.authmebia.dialog.shared.ButtonPosition.merge(List.of(), buttons, positions), null, 1);
+                com.authmebia.dialog.shared.ButtonPosition.merge(List.of(), buttons, positions, columns), null, columns);
     }
 
     private static void openScreen(String id, net.kyori.adventure.audience.Audience audience, CustomMenu menu) {

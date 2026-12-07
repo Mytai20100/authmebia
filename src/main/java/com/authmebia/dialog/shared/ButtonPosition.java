@@ -10,15 +10,30 @@ import java.util.Locale;
  * <p>{@code top} and {@code bottom} are relative to the dialog's own button
  * cluster (Login/Register/Logout on the auth dialogs, the configured buttons on
  * a custom screen), and a plain number is a 1-based index into the final list.
+ * {@code row:col} (also {@code row,col} or {@code r2c1}) addresses a cell of the
+ * button grid, both 1-based. The dialog's column count is the widest column any
+ * button asks for, so {@code 2:1} and {@code 2:2} put two buttons side by side
+ * on the second row. {@code footer} (also {@code separate} or {@code exit}) asks
+ * for the dialog's separate footer row, the same slot Logout uses with
+ * {@code links.position: separated}. A dialog has one such slot, so only the first
+ * footer button gets it and the rest fall back to {@code bottom}. A cell past the end of the list lands in the last slot,
+ * because a dialog grid cannot have gaps.
  * A button without a position keeps the existing layout behaviour, so nothing
  * changes for configs that do not use this key.</p>
  *
  * <p>This is a cosmetic option: an unparsable value is ignored and the button
  * keeps its default position instead of failing the whole dialog.</p>
  */
-public record ButtonPosition(Kind kind, int index) {
+public record ButtonPosition(Kind kind, int index, int column) {
 
-    public enum Kind { TOP, BOTTOM, INDEX }
+    public enum Kind { TOP, BOTTOM, INDEX, GRID, FOOTER }
+
+    public ButtonPosition(Kind kind, int index) {
+        this(kind, index, 0);
+    }
+
+    private static final java.util.regex.Pattern GRID_PATTERN =
+            java.util.regex.Pattern.compile("^(?:r)?(\\d+)\\s*(?:[:,xc])\\s*(?:c)?(\\d+)$");
 
     /**
      * @return the parsed position, or {@code null} when the key is absent or
@@ -33,8 +48,23 @@ public record ButtonPosition(Kind kind, int index) {
                 return new ButtonPosition(Kind.TOP, 0);
             case "bottom":
                 return new ButtonPosition(Kind.BOTTOM, 0);
+            case "footer":
+            case "separate":
+            case "exit":
+                return new ButtonPosition(Kind.FOOTER, 0);
             default:
                 break;
+        }
+        java.util.regex.Matcher grid = GRID_PATTERN.matcher(value.toLowerCase(Locale.ROOT));
+        if (grid.matches()) {
+            try {
+                int row = Integer.parseInt(grid.group(1));
+                int column = Integer.parseInt(grid.group(2));
+                if (row < 1 || column < 1) return null;
+                return new ButtonPosition(Kind.GRID, row, column);
+            } catch (NumberFormatException e) {
+                return null;
+            }
         }
         try {
             int ordinal = Integer.parseInt(value);
@@ -55,6 +85,24 @@ public record ButtonPosition(Kind kind, int index) {
      * so mixing the two never puts a "bottom" button above an appended one.</p>
      */
     public static <T> List<T> merge(List<T> main, List<T> extras, List<ButtonPosition> positions) {
+        return merge(main, extras, positions, columnsFor(positions, 1));
+    }
+
+    /**
+     * The column count a dialog needs so every {@code row:col} position fits:
+     * the widest requested column, or {@code fallback} when none is a grid cell.
+     */
+    public static int columnsFor(List<ButtonPosition> positions, int fallback) {
+        int columns = 0;
+        for (ButtonPosition position : positions) {
+            if (position != null && position.kind() == Kind.GRID) {
+                columns = Math.max(columns, position.column());
+            }
+        }
+        return columns > 0 ? columns : fallback;
+    }
+
+    public static <T> List<T> merge(List<T> main, List<T> extras, List<ButtonPosition> positions, int columns) {
         List<T> result = new ArrayList<>(main.size() + extras.size());
         result.addAll(main);
         List<T> tail = new ArrayList<>();
@@ -64,10 +112,10 @@ public record ButtonPosition(Kind kind, int index) {
             ButtonPosition position = i < positions.size() ? positions.get(i) : null;
             if (position == null) {
                 tail.add(extra);
-            } else if (position.kind() == Kind.BOTTOM) {
+            } else if (position.kind() == Kind.BOTTOM || position.kind() == Kind.FOOTER) {
                 bottom.add(extra);
             } else {
-                result.add(position.targetIndex(result.size()), extra);
+                result.add(position.targetIndex(result.size(), columns), extra);
             }
         }
         result.addAll(tail);
@@ -75,10 +123,11 @@ public record ButtonPosition(Kind kind, int index) {
         return result;
     }
 
-    private int targetIndex(int size) {
+    private int targetIndex(int size, int columns) {
         return switch (kind) {
+            case GRID -> Math.max(0, Math.min((index - 1) * Math.max(1, columns) + (column - 1), size));
             case TOP -> 0;
-            case BOTTOM -> size;
+            case BOTTOM, FOOTER -> size;
             case INDEX -> Math.max(0, Math.min(index - 1, size));
         };
     }

@@ -193,7 +193,7 @@ public record CustomScreen(
                     .empty()
                     .base(Dialoglib.buildBase(iconTitle.title(), screen.content(), screen.allowClose(), checkboxInputs(screen),
                             null, iconTitle.leadingBody()))
-                    .type(DialogType.multiAction(buttons, null, 1))
+                    .type(DialogType.multiAction(buttons, null, columnsOf(screen)))
             ));
         } catch (NoClassDefFoundError ignored) {}
     }
@@ -288,7 +288,7 @@ public record CustomScreen(
                     .empty()
                     .base(Dialoglib.buildBase(iconTitle.title(), screen.content(), screen.allowClose(), checkboxInputs(screen),
                             null, iconTitle.leadingBody()))
-                    .type(DialogType.multiAction(buttons, null, 1))
+                    .type(DialogType.multiAction(buttons, null, columnsOf(screen)))
             ));
             Dialoglib.await(latch);
             return requested[0];
@@ -397,6 +397,14 @@ public record CustomScreen(
         return new IconTitle(title, icon.toItemBody());
     }
 
+    private static int columnsOf(com.authmebia.dialog.customscreen.CustomScreen screen) {
+        List<ButtonPosition> positions = new ArrayList<>();
+        for (com.authmebia.dialog.customscreen.CustomScreen.Button btn : screen.buttons()) {
+            positions.add(btn.position());
+        }
+        return ButtonPosition.columnsFor(positions, 1);
+    }
+
     private static List<ActionButton> buildCustomButtons(com.authmebia.dialog.customscreen.CustomScreen screen,
                                                          UUID uuid, String playerName, CountDownLatch latchOrNull,
                                                          Runnable afterDismiss, NestedSink sink) {
@@ -414,7 +422,7 @@ public record CustomScreen(
             buttons.add(built);
             positions.add(btn.position());
         }
-        buttons = ButtonPosition.merge(List.of(), buttons, positions);
+        buttons = ButtonPosition.merge(List.of(), buttons, positions, columnsOf(screen));
         if (!hasAdvancingButton) {
             // Also the way out of a screen whose only buttons lead elsewhere.
             buttons.add(ActionButton.builder(Component.text("OK"))
