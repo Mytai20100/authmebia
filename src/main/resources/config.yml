@@ -493,9 +493,11 @@ discord:
     #   {player}        - the player's name
     #   {player_avatar} - shows the player's skin as a thumbnail on the right.
     #                     The rendered head is uploaded with the webhook message,
-    #                     so no external avatar service is required. The player
-    #                     profile must contain a skin texture; on offline-mode
-    #                     servers without a skin plugin the thumbnail is omitted.
+    #                     so no external avatar service is required. The skin
+    #                     comes from the player profile texture, or, when the
+    #                     profile has none (offline-mode without a skin plugin),
+    #                     from the Mojang API for that name; with neither the
+    #                     thumbnail is omitted.
     content: "**{player}** has registered. {player_avatar}"
 
   # Notification for any other registration, e.g. after an admin removed the

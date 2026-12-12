@@ -933,10 +933,14 @@ strikethrough, spoiler, links; colors are ignored because Discord text has
 none) and the placeholders `{player}` and `{player_avatar}`. The latter is
 removed from the text and shows the player's skin as a thumbnail. The rendered
 head is uploaded together with the webhook message, so no external avatar
-service (Crafatar, mc-heads, etc.) is required. The player profile must contain
-a skin texture; on offline-mode servers without a skin plugin no thumbnail is
-attached (the message itself is still sent). When `welcome_image.enabled` is
-true, the same title/content are used as the image caption.
+service (Crafatar, mc-heads, etc.) is required. The skin comes from the
+player's profile texture; when the profile has none — an offline-mode server
+without a skin plugin — the name is looked up on the Mojang API instead
+(profile → UUID → skin URL), with results cached for 10 minutes so repeated
+notifications do not hit the rate limit. If neither source has a skin, no
+thumbnail is attached (the message itself is still sent). When
+`welcome_image.enabled` is true, the same title/content are used as the image
+caption.
 
 ### fields
 
@@ -980,6 +984,11 @@ Any other text layer (has `color` + `font` but a different name) draws its
 `name` value as static text — useful for captions or titles.
 
 #### Player avatar (`patch: "{player_avatar}"`)
+
+Draws the rendered player head at `x`/`y` with `size` in pixels. The skin
+source is the same as for the Discord thumbnail: the player's profile texture
+first, then a Mojang API lookup by name on offline-mode servers without a skin
+plugin (cached for 10 minutes). Without any skin the layer is skipped.
 
 ```json
 {

@@ -17,9 +17,24 @@ import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Base64;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 public class Welcome {
+    private static final String MOJANG_PROFILE_URL = "https://api.mojang.com/users/profiles/minecraft/";
+    private static final String MOJANG_SESSION_URL = "https://sessionserver.mojang.com/session/minecraft/profile/";
+    private static final Pattern VALID_NAME = Pattern.compile("^[A-Za-z0-9_]{1,16}$");
+    private static final Pattern HEX_ID = Pattern.compile("^[0-9a-fA-F]{32}$");
+    private static final long SKIN_CACHE_MS = 10L * 60L * 1000L;
+    private static final Map<String, CachedSkin> MOJANG_SKIN_CACHE = new ConcurrentHashMap<>();
+    private record CachedSkin(String url, long at) {}
+    private record HttpResult(int code, String body) {}
+
     private final AuthMeBia plugin;
     public Welcome(AuthMeBia plugin) {
         this.plugin = plugin;
@@ -27,12 +42,6 @@ public class Welcome {
     public void handle(Player player, boolean firstJoin) {
         handle(player, firstJoin, false);
     }
-
-    /**
-     * @param force when true the {@code enabled} toggles are ignored so the
-     *              debug command can preview a notification; a webhook URL is
-     *              still required.
-     */
     public void handle(Player player, boolean firstJoin, boolean force) {
         boolean imageEnabled = plugin.cfg().welcomeImageEnabled();
         boolean discordEnabled = force ? hasWebhook() : plugin.cfg().discordNotifyEnabled(firstJoin);
@@ -53,8 +62,6 @@ public class Welcome {
             }
             String raw = Files.readString(jsonFile.toPath());
             if (raw.contains("{player_avatar}")) {
-                // Skin plugins often apply the profile texture shortly after
-                // the player joins; give them a moment before drawing.
                 waitForSkinTexture(player);
             }
             JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
@@ -112,9 +119,8 @@ public class Welcome {
             waitForSkinTexture(player);
             avatar = playerHeadPng(player);
             if (avatar == null) {
-                plugin.getLogger().fine("Discord notification for " + player.getName()
-                        + " has no avatar: the player profile has no skin texture. "
-                        + "On an offline-mode server install a skin plugin so the profile carries one.");
+                plugin.getLogger().info("Discord notification for " + player.getName()
+                        + " has no avatar: no skin texture in the player profile and no Mojang skin for this name.");
             }
         }
         JsonObject payload = Discord.componentsV2(title, content,
@@ -238,12 +244,6 @@ public class Welcome {
             return false;
         }
     }
-
-    /**
-     * Skin plugins can fill the player profile a moment after the join. Both
-     * notification paths run on async scheduler threads, so waiting briefly
-     * here is safe and keeps the avatar out of a race with those plugins.
-     */
     private void waitForSkinTexture(Player player) {
         if (hasSkinTexture(player) || org.bukkit.Bukkit.isPrimaryThread()) return;
         for (int attempt = 0; attempt < 4 && player.isOnline(); attempt++) {
@@ -258,6 +258,8 @@ public class Welcome {
     }
 
     private BufferedImage fetchPlayerHead(Player player) {
+        // 1) Skin texture already attached to the profile (online-mode, or a
+        //    skin plugin such as SkinsRestorer).
         try {
             org.bukkit.profile.PlayerTextures textures = player.getPlayerProfile().getTextures();
             URL skinUrl = textures != null ? textures.getSkin() : null;
@@ -270,10 +272,97 @@ public class Welcome {
         } catch (Exception e) {
             plugin.getLogger().warning("Skin texture read error: " + e.getMessage());
         }
-        // No skin texture is available (common on offline-mode servers without
-        // a skin plugin). Omit the thumbnail instead of relying on a third-party
-        // avatar service that may be unreachable or rate-limited.
+        try {
+            URL mojangSkin = lookupMojangSkin(player.getName());
+            if (mojangSkin != null) {
+                BufferedImage fullSkin = fetchImageFromUrl(mojangSkin);
+                if (fullSkin != null) {
+                    return cropHead(fullSkin);
+                }
+            }
+        } catch (Exception e) {
+            plugin.getLogger().warning("Mojang skin lookup error: " + e.getMessage());
+        }
         return null;
+    }
+    private URL lookupMojangSkin(String name) throws IOException {
+        if (name == null || !VALID_NAME.matcher(name).matches()) return null;
+        String key = name.toLowerCase(Locale.ROOT);
+        long now = System.currentTimeMillis();
+        CachedSkin cached = MOJANG_SKIN_CACHE.get(key);
+        if (cached != null && now - cached.at() < SKIN_CACHE_MS) {
+            return cached.url() == null ? null : new URL(cached.url());
+        }
+
+        HttpResult profile = httpGet(MOJANG_PROFILE_URL + name);
+        if (profile == null) return null;
+        if (profile.code() == 204 || profile.code() == 404) {
+            MOJANG_SKIN_CACHE.put(key, new CachedSkin(null, now));
+            return null;
+        }
+        if (profile.code() != 200) return null;
+        String id = jsonString(profile.body(), "id");
+        if (id == null || !HEX_ID.matcher(id).matches()) return null;
+
+        HttpResult session = httpGet(MOJANG_SESSION_URL + id);
+        if (session == null) return null;
+        if (session.code() == 204 || session.code() == 404) {
+            MOJANG_SKIN_CACHE.put(key, new CachedSkin(null, now));
+            return null;
+        }
+        if (session.code() != 200) return null;
+
+        String skin = extractSkinUrl(session.body());
+        MOJANG_SKIN_CACHE.put(key, new CachedSkin(skin, now));
+        return skin == null ? null : new URL(skin);
+    }
+
+    private String extractSkinUrl(String sessionJson) {
+        try {
+            JsonObject root = JsonParser.parseString(sessionJson).getAsJsonObject();
+            JsonArray props = root.getAsJsonArray("properties");
+            if (props == null) return null;
+            for (JsonElement el : props) {
+                JsonObject prop = el.getAsJsonObject();
+                if (!prop.has("name") || !"textures".equals(prop.get("name").getAsString())) continue;
+                String decoded = new String(
+                        Base64.getDecoder().decode(prop.get("value").getAsString()),
+                        StandardCharsets.UTF_8);
+                JsonObject textures = JsonParser.parseString(decoded).getAsJsonObject()
+                        .getAsJsonObject("textures");
+                if (textures == null || !textures.has("SKIN")) return null;
+                JsonObject skin = textures.getAsJsonObject("SKIN");
+                return skin.has("url") ? skin.get("url").getAsString() : null;
+            }
+        } catch (Exception e) {
+            plugin.getLogger().warning("Mojang skin parse error: " + e.getMessage());
+        }
+        return null;
+    }
+
+    private static String jsonString(String json, String field) {
+        try {
+            JsonObject o = JsonParser.parseString(json).getAsJsonObject();
+            return o.has(field) && !o.get(field).isJsonNull() ? o.get(field).getAsString() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private HttpResult httpGet(String url) {
+        Request req = new Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .header("User-Agent", "mytai20100/authmebia")
+                .get()
+                .build();
+        try (Response resp = plugin.httpClient().newCall(req).execute()) {
+            String body = resp.body() == null ? "" : resp.body().string();
+            return new HttpResult(resp.code(), body);
+        } catch (IOException e) {
+            plugin.getLogger().warning("Mojang request failed: " + e.getMessage());
+            return null;
+        }
     }
 
     private BufferedImage fetchImageFromUrl(URL url) {
@@ -295,9 +384,6 @@ public class Welcome {
         Graphics2D hg = head.createGraphics();
         try {
             hg.drawImage(skin, 0, 0, headSize, headSize, 8, 8, 16, 16, null);
-            // The hat overlay exists in both the modern 64x64 format and the
-            // legacy 64x32 format (at 40,8 in both). A height check of 64
-            // would skip it for legacy skins.
             if (skin.getWidth() >= 64 && skin.getHeight() >= 32) {
                 hg.drawImage(skin, 0, 0, headSize, headSize, 40, 8, 48, 16, null);
             }

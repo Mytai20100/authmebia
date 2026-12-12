@@ -170,7 +170,7 @@ An addon for AuthMe Reloaded that replaces dialog-based login and register promp
 - IP ban with escalating ban durations after repeated failed logins across sessions.Only dialogs of bia
 
 **Notifications**
-- Discord webhook notifications on registration (`discord.*`), sent as Components V2 messages with an optional title, separator, and the player's skin as a thumbnail. The head is rendered from the player's own profile texture and uploaded with the message, so no third-party avatar service is needed
+- Discord webhook notifications on registration (`discord.*`), sent as Components V2 messages with an optional title, separator, and the player's skin as a thumbnail. The head is rendered from the player's profile texture, or on offline-mode servers without a skin plugin it is looked up on the Mojang API by name, and uploaded with the message, so no third-party avatar service is needed
 - Custom notifications (`notifications.toasts`): show the small achievement popup in the corner of the screen on `first_register`, `first_login`, `first_message`, or `first_advancement`, with a configurable title, description, item icon, sound, and advancement frame (`task`/`goal`/`challenge`).
 - `/bia notifier <toast> <player> show [seconds]` lets an admin preview any configured toast on an online player without touching its persisted "already shown" state, so testing never affects whether it fires for real later
 - **Custom titles** (`custom_titles` + `<titles:name>`): define named title/subtitle/actionbar entries with their own delay, then play them from `titles_scripts` on login, register, recover, or custom screens. Use `/bia titles <title> <player> show [seconds]` to preview one entry on an online player; `[seconds]` optionally overrides its delay
