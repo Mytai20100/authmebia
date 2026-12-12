@@ -4,13 +4,6 @@ import com.authmebia.dialog.custommenu.MenuRegistryState;
 import io.papermc.paper.plugin.bootstrap.BootstrapContext;
 import io.papermc.paper.plugin.bootstrap.PluginBootstrap;
 
-/**
- * Bootstraps {@code custom_menus}. The dialog registry only exists on servers
- * that expose the dialog registry (Paper 1.21.7+), so the actual registration lives in
- * a separate class that is only loaded when the registry is present. On any
- * other server this bootstrapper does nothing except record why, and the plugin
- * logs one warning at startup.
- */
 @SuppressWarnings("UnstableApiUsage")
 public final class AuthMeBiaBootstrap implements PluginBootstrap {
 

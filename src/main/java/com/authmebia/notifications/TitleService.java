@@ -18,12 +18,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Plays {@code <titles:name>} sequences. Only one sequence runs per player at
- * a time; sequences requested while one is playing are appended, so a custom
- * screen's titles are not cut off by the login/register titles that arrive
- * just after authentication.
- */
 public final class TitleService {
 
     private static final long FADE_IN_OUT_TICKS = 10L;
@@ -53,11 +47,6 @@ public final class TitleService {
         enqueue(player, entries);
     }
 
-    /**
-     * Shows one title immediately, cancelling anything currently playing for
-     * this player. A positive {@code delayTicksOverride} replaces the entry's
-     * configured delay; {@code 0} keeps the configured delay.
-     */
     public void preview(Player player, String titleName, long delayTicksOverride) {
         if (player == null || !player.isOnline() || titleName == null || titleName.isBlank()) return;
         cancel(player);

@@ -8,20 +8,8 @@ import org.bukkit.entity.Player;
 
 import java.time.Duration;
 
-/**
- * Shows the configurable "you are not authenticated yet" title/subtitle while a
- * player still has to log in or register, and clears it once the flow ends
- * (login, register, logout, unregister, quit).
- *
- * The notice is independent of {@code dialog.enabled}: it is shown whether the
- * register/login screen is a dialog, an inventory, or AuthMe's chat commands.
- * It is only sent while the player is in the world, because a title cannot be
- * rendered during the configuration phase (the pre-spawn blocking dialog).
- */
 public final class AuthNoticeService {
 
-    // Vanilla caps the stay duration well below this; anything larger simply
-    // means "stay until cleared", which is what stay_ticks: 0 asks for.
     private static final long KEEP_TICKS = 20L * 60L * 60L;
 
     private final AuthMeBia plugin;
@@ -30,11 +18,6 @@ public final class AuthNoticeService {
         this.plugin = plugin;
     }
 
-    /**
-     * Shows the notice for the flow the player is about to go through.
-     *
-     * @param register true for the register notice, false for the login notice
-     */
     public void show(Player player, Cfg cfg, boolean register) {
         if (player == null || !player.isOnline()) return;
         AuthNotice notice = resolve(cfg, register, player.getName());
@@ -53,9 +36,6 @@ public final class AuthNoticeService {
         }
     }
 
-    /**
-     * Removes the notice from the player's screen.
-     */
     public void clear(Player player) {
         if (player == null || !player.isOnline()) return;
         try {

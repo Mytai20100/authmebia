@@ -2,10 +2,6 @@ package com.authmebia.notifications;
 
 import net.kyori.adventure.text.Component;
 
-/**
- * One named entry under {@code custom_titles:}. A null component means the
- * corresponding line was not configured.
- */
 public record CustomTitle(
         String name,
         Component title,

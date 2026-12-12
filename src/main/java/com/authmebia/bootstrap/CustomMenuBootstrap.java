@@ -7,10 +7,6 @@ import io.papermc.paper.plugin.bootstrap.BootstrapContext;
 
 import java.util.List;
 
-/**
- * Thin bridge to the dialog-registry code. Kept in its own class so that the
- * bootstrapper can decide whether it is safe to load it at all.
- */
 final class CustomMenuBootstrap {
 
     private CustomMenuBootstrap() {}

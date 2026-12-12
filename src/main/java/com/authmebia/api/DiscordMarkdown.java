@@ -8,14 +8,6 @@ import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 
-/**
- * Renders MiniMessage input as Discord markdown.
- *
- * <p>Discord only understands markdown, so the Adventure tree produced by
- * MiniMessage is walked and every decoration is turned into its markdown
- * counterpart (bold, italic, underline, strikethrough, spoiler) plus clickable
- * links. Colors have no Discord equivalent and are intentionally dropped.</p>
- */
 public final class DiscordMarkdown {
 
     private static final MiniMessage MM = MiniMessage.miniMessage();
@@ -28,7 +20,6 @@ public final class DiscordMarkdown {
         try {
             component = MM.deserialize(input);
         } catch (RuntimeException e) {
-            // Malformed MiniMessage should never drop the whole notification.
             return input;
         }
         StringBuilder out = new StringBuilder();

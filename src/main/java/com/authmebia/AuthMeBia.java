@@ -134,11 +134,6 @@ public final class AuthMeBia extends JavaPlugin {
         getLogger().info("AuthMeBia enabled on " + platformName() + ".");
     }
 
-    /**
-     * forceLogin() skips AuthMe's own TOTP check, so the dialog is the only
-     * thing that can ask for a code. If the TOTP backend could not be bound,
-     * every account with a TOTP key would be logged in on password alone.
-     */
     private void warnIfTotpUnenforceable() {
         if (authMeListener == null || authMeListener.totpBackendAvailable()) return;
         getLogger().warning("AuthMe's TOTP backend could not be read. Accounts with two-factor "
@@ -146,11 +141,6 @@ public final class AuthMeBia extends JavaPlugin {
                 + "disable AuthMeBia's dialog (dialog.enabled: false) until this is resolved.");
     }
 
-    /**
-     * AuthMe's login captcha is delivered as a chat code and only enforced
-     * inside AuthMe's own /login. The dialog path never reaches it, so a server
-     * that relies on it has no captcha at all while the dialog is on.
-     */
     private void warnIfAuthMeLoginCaptchaUnused() {
         if (authMeListener == null) return;
         if (!authMeListener.authMeCaptchaEnabled()) return;
@@ -160,11 +150,6 @@ public final class AuthMeBia extends JavaPlugin {
                 + "captcha.enabled in AuthMeBia's config.yml, or turn the dialog off.");
     }
 
-    /**
-     * custom_menus are registered by the bootstrapper, before the plugin exists.
-     * On a server without the dialog registry they are silently skipped, so say
-     * so once here instead of leaving admins wondering where the menu went.
-     */
     private void warnIfCustomMenusUnsupported() {
         int configured = cfg.enabledCustomMenus();
         if (configured <= 0) return;
@@ -319,11 +304,6 @@ public final class AuthMeBia extends JavaPlugin {
         }
     }
 
-    /**
-     * Copies a bundled resource to the data folder when it is missing.
-     * {@link #saveResource(String, boolean)} throws when the resource is not in
-     * the jar, so a renamed/missing asset must not be able to abort onEnable.
-     */
     private void saveResourceIfBundled(String resource) {
         if (getResource(resource) == null) {
             getLogger().warning("Bundled resource '" + resource + "' is missing from the jar; skipping.");
@@ -397,7 +377,6 @@ public final class AuthMeBia extends JavaPlugin {
         }
 
         if (!isPaperApi) {
-            // No Paper API classes at all -- plain Bukkit/Spigot/CraftBukkit.
             return serverName != null && !serverName.isBlank() ? serverName : "Bukkit";
         }
 

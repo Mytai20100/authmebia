@@ -10,14 +10,6 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * One title sequence and the post-join events that may trigger it.
- *
- * <p>{@code titles_scripts} is a string or list containing
- * {@code <titles:name>} references, in display order. {@code titles_trigger}
- * is an optional event name or list of event names. With no trigger list the
- * caller decides the default event for that section.</p>
- */
 public final class TitleScript {
 
     private static final Pattern TITLE_TAG =

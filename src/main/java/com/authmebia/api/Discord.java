@@ -15,15 +15,7 @@ import java.net.URI;
 public class Discord {
 
     private static final MediaType JSON = MediaType.get("application/json");
-
-    /**
-     * Message flag that switches the message to the Components V2 layout.
-     * While it is set Discord only accepts the {@code components} field, so
-     * text/embeds/files can no longer be sent alongside it.
-     */
     private static final int IS_COMPONENTS_V2 = 1 << 15;
-
-    /** Discord rejects text display content longer than this. */
     private static final int MAX_TEXT_DISPLAY = 4000;
 
     private Discord() {}
@@ -51,12 +43,6 @@ public class Discord {
             warn("Discord webhook error: " + e.getMessage());
         }
     }
-
-    /**
-     * Sends a Components V2 payload. Incoming webhooks only honour the
-     * {@code components} field when {@code with_components=true} is present,
-     * so the flag is appended to the webhook URL here.
-     */
     public static void sendComponents(OkHttpClient client, String webhookUrl, JsonObject payload) {
         if (payload == null) return;
         String url = webhookUrl == null ? "" : webhookUrl.trim();
@@ -64,12 +50,6 @@ public class Discord {
         url = url + (url.contains("?") ? "&" : "?") + "with_components=true&wait=true";
         send(client, url, payload.toString());
     }
-
-    /**
-     * Sends a Components V2 payload with one attached file. The payload must
-     * reference the file through {@code attachment://<filename>}. Attaching the
-     * file keeps the message independent from third-party image hosts.
-     */
     public static void sendComponents(OkHttpClient client, String webhookUrl, JsonObject payload,
                                       byte[] file, String filename) {
         if (payload == null || file == null || file.length == 0) {
@@ -139,8 +119,6 @@ public class Discord {
                     ? sectionWithThumbnail(textDisplay(content), avatarUrl)
                     : textDisplay(content));
         } else if (hasTitle) {
-            // The avatar token can also be placed in the title. Attach the
-            // thumbnail to whichever text block is the only one present.
             inner.add(hasAvatar
                     ? sectionWithThumbnail(textDisplay(title), avatarUrl)
                     : textDisplay(title));
@@ -198,11 +176,6 @@ public class Discord {
         if (value == null) return "";
         return value.length() <= max ? value : value.substring(0, max);
     }
-
-    /**
-     * Sends an image as a Components V2 message: an optional caption, a
-     * separator and a media gallery that displays the attached file.
-     */
     public static void sendImage(OkHttpClient client, String webhookUrl, byte[] imageBytes,
                                  String filename, String content) {
         if (imageBytes == null || imageBytes.length == 0) return;

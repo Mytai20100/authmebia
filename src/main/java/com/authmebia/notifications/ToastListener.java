@@ -181,11 +181,6 @@ public final class ToastListener implements Listener {
         String icon = toast.icon() == null || toast.icon().isBlank() ? "minecraft:paper" : toast.icon();
         String frame = toast.frame() == null ? Toast.Frame.TASK.jsonValue() : toast.frame().jsonValue();
 
-        // Since Minecraft 26.3 a visible root advancement (display without a
-        // parent) must declare a background, otherwise the advancement codec
-        // rejects the JSON and loadAdvancement returns null. Hanging the toast
-        // under the invisible vanilla recipes root keeps it a branch, so no
-        // background is required and no extra advancement tab is created.
         return "{"
                 + "\"parent\":\"minecraft:recipes/root\","
                 + "\"criteria\":{\"trigger\":{\"trigger\":\"minecraft:tick\"}},"
